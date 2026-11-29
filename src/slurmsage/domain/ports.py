@@ -1,7 +1,9 @@
 """Ports: interfaces the core depends on. Adapters implement them."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Protocol, runtime_checkable
+
+from slurmsage.domain.models import Chunk, ScoredChunk
 
 Vector = list[float]
 
@@ -17,3 +19,18 @@ class Embedder(Protocol):
     def embed_documents(self, texts: Sequence[str]) -> list[Vector]: ...
 
     def embed_query(self, text: str) -> Vector: ...
+
+
+@runtime_checkable
+class ChunkStore(Protocol):
+    """Persists chunks with their vectors and finds the nearest ones to a query."""
+
+    def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Vector]) -> None: ...
+
+    def delete(self, chunk_ids: Iterable[str]) -> None: ...
+
+    def content_hashes(self) -> dict[str, str]:
+        """Map of stored chunk_id -> content_hash, used for incremental indexing."""
+        ...
+
+    def search(self, query_vector: Vector, k: int) -> list[ScoredChunk]: ...

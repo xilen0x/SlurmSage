@@ -69,6 +69,15 @@ def test_embedding_text_prefixes_where_the_chunk_comes_from() -> None:
     assert chunk.embedding_text == "sbatch > OPTIONS\n\nDefault is 1."
 
 
+def test_content_hash_is_stable_and_changes_when_text_changes() -> None:
+    [a] = chunk_document(_doc("## A {#SECTION_A}\n\nSame text."))
+    [b] = chunk_document(_doc("## A {#SECTION_A}\n\nSame text."))
+    [c] = chunk_document(_doc("## A {#SECTION_A}\n\nOther text."))
+
+    assert a.content_hash == b.content_hash
+    assert a.content_hash != c.content_hash
+
+
 def test_chunk_ids_are_unique_and_stable_across_runs() -> None:
     paras = "\n\n".join(f"p{i} " + "y" * 60 for i in range(5))
     doc = _doc(f"## A {{#SECTION_A}}\n\n{paras}\n\n## B {{#SECTION_B}}\n\n{paras}")

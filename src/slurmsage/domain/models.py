@@ -1,5 +1,6 @@
 """Core entities. Pure data: no I/O, no third-party dependencies."""
 
+import hashlib
 from dataclasses import dataclass
 
 
@@ -37,3 +38,16 @@ class Chunk:
         """
         location = " > ".join(p for p in (self.doc_title, self.section) if p)
         return f"{location}\n\n{self.text}"
+
+    @property
+    def content_hash(self) -> str:
+        """Fingerprint of what gets embedded: if it is unchanged, so is the vector."""
+        return hashlib.sha256(self.embedding_text.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ScoredChunk:
+    """A retrieved chunk with its similarity to the query (higher is closer)."""
+
+    chunk: Chunk
+    score: float
