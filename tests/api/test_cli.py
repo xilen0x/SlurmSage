@@ -113,6 +113,25 @@ def test_ollama_down_is_reported_without_a_traceback(tmp_path, capsys) -> None:
     assert "Traceback" not in err
 
 
+def test_eval_prints_each_case_and_the_summary_metrics(tmp_path, embedder, capsys) -> None:
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(
+        '{"id": "arrays", "question": "many similar jobs with an array",'
+        ' "relevant": [{"url_prefix": "https://slurm.schedmd.com/job_array.html"}]}\n'
+        '{"id": "gpus", "question": "request a gpu",'
+        ' "relevant": [{"text_contains": "--gpus"}]}\n'
+    )
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    assert _run(["eval", "--cases", str(cases), "-k", "1"], tmp_path, embedder) == 0
+
+    out = capsys.readouterr().out
+    assert "PASS  arrays  rank=1" in out
+    assert "MISS  gpus" in out
+    assert "hit@1: 0.50  MRR: 0.50  (2 cases)" in out
+
+
 def test_missing_command_shows_usage(tmp_path, embedder, capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         _run([], tmp_path, embedder)

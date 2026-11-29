@@ -1,0 +1,15 @@
+{"id": "exit-code-137", "question": "What does exit code 137 mean?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/job_exit_code.html"}]}
+{"id": "more-memory", "question": "How do I request more memory for my job?", "relevant": [{"text_contains": "--mem=<size>"}, {"text_contains": "--mem-per-cpu=<size>"}]}
+{"id": "many-similar-jobs", "question": "How can I submit many similar jobs at once?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/job_array.html"}, {"text_contains": "--array=<indexes>"}]}
+{"id": "cancel-job", "question": "How do I kill a job I already submitted?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/scancel.html"}]}
+{"id": "queue-status", "question": "How can I see if my jobs are still waiting or already running?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/squeue.html"}]}
+{"id": "request-gpu", "question": "How do I get a GPU for my job?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/gres.html"}, {"text_contains": "--gpus=[type:]<number>"}]}
+{"id": "interactive-session", "question": "How do I open an interactive shell on a compute node?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/salloc.html"}, {"text_contains": "--pty"}]}
+{"id": "available-nodes", "question": "How can I check which partitions and nodes are available?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/sinfo.html"}]}
+{"id": "past-job-usage", "question": "How much memory and CPU time did my finished job use?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/sacct.html"}]}
+{"id": "time-limit", "question": "How do I set the maximum run time of my job?", "relevant": [{"text_contains": "--time=<time>"}]}
+{"id": "run-mpi", "question": "How do I run an MPI program with Slurm?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/mpi_guide.html"}]}
+{"id": "job-dependency", "question": "How can I make a job start only after another one finishes?", "relevant": [{"text_contains": "--dependency=<dependency_list>"}]}
+{"id": "email-notification", "question": "Can I get an email when my job ends?", "relevant": [{"text_contains": "--mail-type=<type>"}]}
+{"id": "output-file", "question": "How do I choose the file where my job output is written?", "relevant": [{"text_contains": "--output=<filename_pattern>"}]}
+{"id": "hold-job", "question": "How do I pause a pending job so it does not start yet?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/scontrol.html", "text_contains": "hold"}, {"url_prefix": "https://slurm.schedmd.com/faq.html", "text_contains": "place it into a hold state"}]}

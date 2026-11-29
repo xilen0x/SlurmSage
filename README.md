@@ -28,7 +28,20 @@ evals/            # Reference questions to measure answer quality
 ```bash
 uv run slurmsage ingest                          # download, chunk and index the docs
 uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
+uv run slurmsage eval -k 5                       # measure retrieval quality
 ```
+
+## Evaluation
+
+`evals/retrieval.jsonl` holds reference questions, phrased the way users ask them,
+with criteria describing which chunks are relevant. `slurmsage eval` reports:
+
+- **hit@k**: share of questions with at least one relevant chunk in the top k.
+- **MRR**: mean of 1/rank of the first relevant chunk (0 if missing).
+
+| Retrieval | hit@1 | hit@5 | MRR@5 |
+|---|---|---|---|
+| Dense only (`nomic-embed-text`) | 0.53 | 0.67 | 0.58 |
 
 `ingest` is incremental: only new or changed chunks are embedded, so re-running it
 is fast. The first run embeds ~950 chunks and takes several minutes on CPU.
