@@ -1,0 +1,37 @@
+[project]
+name = "slurmsage"
+version = "0.1.0"
+description = "RAG and agentic assistant for HPC users: answers SLURM and cluster questions grounded in public documentation."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Carlos Astorga", email = "23704998+xilen0x@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+keywords = ["rag", "llm", "hpc", "slurm", "genai"]
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/xilen0x/SlurmSage"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

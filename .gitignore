@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Secrets: never commit real credentials
+.env
+.env.*
+!.env.example
+
+# Local data: raw docs and vector indexes are rebuilt by the ingestion pipeline
+data/*
+!data/.gitkeep
+*.sqlite3
+chroma/
+qdrant_storage/
+
+# Editors / local tooling
+.vscode/
+.idea/
+.atl/

@@ -1,2 +1,44 @@
 # SlurmSage
-RAG and agent-based assistant for HPC users
+
+RAG and agentic assistant for HPC users. SlurmSage answers questions about SLURM,
+job submission, and cluster usage, grounded in public documentation and citing its sources.
+
+> Status: early development.
+
+## Architecture
+
+Two independent flows:
+
+- **Ingestion (offline):** load docs → clean → chunk → embed → store in a vector index.
+- **Query (online):** question → retrieve chunks → build prompt → LLM → answer with citations.
+
+```
+src/slurmsage/
+├── domain/       # Core entities (Document, Chunk, Answer); no external dependencies
+├── ingestion/    # Loaders, chunking, indexing
+├── retrieval/    # Search over the vector index
+├── generation/   # Prompting and LLM calls
+├── adapters/     # Swappable vector stores and LLM providers
+└── api/          # CLI / HTTP entry points
+evals/            # Reference questions to measure answer quality
+```
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+cp .env.example .env
+uv run pytest
+uv run ruff check .
+```
+
+## Data sources
+
+Raw documentation is not stored in this repository. The ingestion pipeline downloads it
+from its original public sources; each source keeps its own license.
+
+## License
+
+[Apache-2.0](LICENSE)
