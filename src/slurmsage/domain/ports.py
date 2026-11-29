@@ -22,6 +22,13 @@ class Embedder(Protocol):
 
 
 @runtime_checkable
+class LLM(Protocol):
+    """Generates text from a system instruction and a user message."""
+
+    def complete(self, system: str, user: str) -> str: ...
+
+
+@runtime_checkable
 class ChunkStore(Protocol):
     """Persists chunks with their vectors and finds the nearest ones to a query."""
 

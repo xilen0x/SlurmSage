@@ -27,6 +27,7 @@ evals/            # Reference questions to measure answer quality
 
 ```bash
 uv run slurmsage ingest                          # download, chunk and index the docs
+uv run slurmsage ask "How do I cancel a job?"    # answer with cited sources
 uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
 uv run slurmsage eval -k 5                       # measure retrieval quality
 ```
@@ -61,13 +62,20 @@ Findings so far (15 cases, so one case moves hit@k by ~7 points):
 `ingest` is incremental: only new or changed chunks are embedded, so re-running it
 is fast. The first run embeds ~950 chunks and takes several minutes on CPU.
 
+`ask` answers only from the retrieved documentation and cites it as `[1]`, `[2]`.
+When the sources do not contain the answer it says so instead of guessing, and it
+warns on stderr when an answer cites no sources (it may come from the model's own
+memory) or cites sources that do not exist. On CPU an answer takes 30-100 s.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and, to run ingestion and queries,
-[Ollama](https://ollama.com) with the embedding model (~270 MB):
+[Ollama](https://ollama.com) with the embedding model (~270 MB) and the chat model
+used by `ask` (~1.9 GB):
 
 ```bash
 ollama pull nomic-embed-text
+ollama pull qwen2.5-coder:3b
 ```
 
 Tests do not need Ollama: they use in-memory fakes.

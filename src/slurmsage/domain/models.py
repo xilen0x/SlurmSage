@@ -51,3 +51,28 @@ class ScoredChunk:
 
     chunk: Chunk
     score: float
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """A generated answer and the evidence behind it.
+
+    `cited` are the sources the answer actually references; `retrieved` is
+    everything that was given to the model. `invalid_citations` lists citation
+    numbers that matched no source, a sign the model invented a reference.
+    """
+
+    text: str
+    found: bool
+    cited: tuple[Chunk, ...]
+    retrieved: tuple[Chunk, ...]
+    invalid_citations: tuple[int, ...] = ()
+
+    @property
+    def grounded(self) -> bool:
+        """An answer is grounded only if it cites at least one real source.
+
+        An uncited answer may come from the model's own memory rather than the
+        documentation: it can sound right and still be wrong for this cluster.
+        """
+        return self.found and bool(self.cited)

@@ -11,10 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from slurmsage.adapters.http_fetcher import CachedHttpFetcher
-from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder, OllamaUnavailableError
+from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
+from slurmsage.adapters.ollama_errors import OllamaUnavailableError
+from slurmsage.adapters.ollama_llm import OllamaChat
 from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
-from slurmsage.domain.ports import ChunkStore, Embedder
+from slurmsage.domain.models import Chunk
+from slurmsage.domain.ports import LLM, ChunkStore, Embedder
 from slurmsage.evaluation.retrieval import evaluate, load_cases
+from slurmsage.generation.answerer import answer_question
 from slurmsage.ingestion.chunker import chunk_document
 from slurmsage.ingestion.indexer import index_chunks
 from slurmsage.ingestion.pipeline import Fetch, load_documents
@@ -29,6 +33,7 @@ class Services:
     fetch: Fetch
     embedder: Embedder
     store: ChunkStore
+    llm: LLM
 
 
 def default_services(data_dir: Path) -> Services:
@@ -36,6 +41,7 @@ def default_services(data_dir: Path) -> Services:
         fetch=CachedHttpFetcher(data_dir / "raw").fetch,
         embedder=OllamaEmbedder(model=DEFAULT_MODEL),
         store=SqliteVecStore(data_dir / "index.sqlite3", embedding_model=DEFAULT_MODEL),
+        llm=OllamaChat(),
     )
 
 
@@ -53,6 +59,8 @@ def main(
         retriever = Retriever(services.embedder, services.store, mode=args.mode)
         if args.command == "eval":
             return _eval(services, retriever, args.cases, args.k)
+        if args.command == "ask":
+            return _ask(services, retriever, args.question, args.k)
         return _search(services, retriever, args.query, args.k)
     except (OllamaUnavailableError, IncompatibleIndexError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -74,6 +82,10 @@ def _parser() -> argparse.ArgumentParser:
         "ingest",
         help="download, chunk and index the docs (only new or changed chunks are embedded)",
     )
+    ask = commands.add_parser("ask", help="answer a question, citing the documentation")
+    ask.add_argument("question", help="question about SLURM")
+    ask.add_argument("-k", type=int, default=5, help="chunks given to the model (default: 5)")
+    _add_mode_option(ask)
     search = commands.add_parser("search", help="show the chunks retrieved for a query")
     search.add_argument("query", help="question to search for")
     search.add_argument("-k", type=int, default=5, help="number of results (default: 5)")
@@ -136,6 +148,31 @@ def _eval(services: Services, retriever: Retriever, cases_path: Path, k: int) ->
         f"  ({len(report.results)} cases)  mode={retriever.mode}"
     )
     return 0
+
+
+def _ask(services: Services, retriever: Retriever, question: str, k: int) -> int:
+    if _index_is_empty(services):
+        return 1
+    answer = answer_question(question, retriever.retrieve, services.llm, k=k)
+    print(answer.text)
+    if answer.cited:
+        print("\nSources:")
+        numbered = {chunk.chunk_id: n for n, chunk in enumerate(answer.retrieved, start=1)}
+        for chunk in answer.cited:
+            print(f"[{numbered[chunk.chunk_id]}] {_location(chunk)}\n    {chunk.source_url}")
+    if answer.found and not answer.grounded:
+        print(
+            "warning: the answer cites no sources; it may not be grounded in the documentation",
+            file=sys.stderr,
+        )
+    if answer.invalid_citations:
+        refs = " ".join(f"[{n}]" for n in answer.invalid_citations)
+        print(f"warning: the answer cites sources that do not exist: {refs}", file=sys.stderr)
+    return 0
+
+
+def _location(chunk: Chunk) -> str:
+    return " > ".join(p for p in (chunk.doc_title, chunk.section) if p)
 
 
 def _search(services: Services, retriever: Retriever, query: str, k: int) -> int:

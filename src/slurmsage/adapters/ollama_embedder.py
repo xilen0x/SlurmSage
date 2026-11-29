@@ -4,14 +4,13 @@ from collections.abc import Sequence
 
 import httpx
 
+from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.domain.ports import Vector
 
 DEFAULT_BASE_URL = "http://localhost:11434"
 DEFAULT_MODEL = "nomic-embed-text"
 
-
-class OllamaUnavailableError(RuntimeError):
-    """Ollama is not reachable."""
+__all__ = ["DEFAULT_BASE_URL", "DEFAULT_MODEL", "OllamaEmbedder", "OllamaUnavailableError"]
 
 
 class OllamaEmbedder:
@@ -54,10 +53,7 @@ class OllamaEmbedder:
         try:
             response = self._client.post("/api/embed", json=payload)
         except httpx.ConnectError as exc:
-            raise OllamaUnavailableError(
-                "Cannot reach Ollama. Install it (https://ollama.com), make sure the "
-                f"service is running, and run: ollama pull {self._model}"
-            ) from exc
+            raise OllamaUnavailableError.for_model(self._model) from exc
         response.raise_for_status()
 
         embeddings = response.json()["embeddings"]

@@ -55,13 +55,24 @@ def embedder() -> KeywordEmbedder:
     return KeywordEmbedder()
 
 
-def _run(argv: list[str], tmp_path: Path, embedder: KeywordEmbedder) -> int:
+class FakeLLM:
+    def __init__(self, reply: str = "Use job arrays [1].") -> None:
+        self.reply = reply
+
+    def complete(self, system: str, user: str) -> str:
+        return self.reply
+
+
+def _run(
+    argv: list[str], tmp_path: Path, embedder: KeywordEmbedder, llm: FakeLLM | None = None
+) -> int:
     def factory(data_dir: Path) -> Services:
         assert data_dir == tmp_path
         return Services(
             fetch=PAGES.__getitem__,
             embedder=embedder,
             store=SqliteVecStore(data_dir / "index.sqlite3", embedding_model="fake"),
+            llm=llm or FakeLLM(),
         )
 
     return main(["--data-dir", str(tmp_path), *argv], services_factory=factory, sources=URLS)
@@ -158,6 +169,57 @@ def test_eval_reports_the_retrieval_mode(tmp_path, embedder, capsys) -> None:
 
     assert "mode=hybrid" in hybrid_out
     assert "mode=dense" in default_out
+
+
+def test_ask_prints_the_answer_and_only_the_cited_sources(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    assert _run(["ask", "how to submit many jobs with an array?"], tmp_path, embedder) == 0
+
+    out = capsys.readouterr().out
+    assert out.startswith("Use job arrays [1].")
+    assert "Sources:\n[1] Job Array Support > Overview" in out
+    assert "https://slurm.schedmd.com/job_array.html#overview" in out
+    assert "sbatch" not in out
+
+
+def test_ask_warns_about_invented_citations(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    _run(["ask", "arrays?"], tmp_path, embedder, llm=FakeLLM("Arrays [1] and magic [9]."))
+
+    assert "warning: the answer cites sources that do not exist: [9]" in capsys.readouterr().err
+
+
+def test_ask_warns_when_the_answer_cites_no_sources(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    _run(["ask", "memory?"], tmp_path, embedder, llm=FakeLLM("Use --mem=10G."))
+
+    captured = capsys.readouterr()
+    assert captured.out.startswith("Use --mem=10G.")
+    assert "Sources:" not in captured.out
+    assert "warning: the answer cites no sources" in captured.err
+
+
+def test_ask_not_found_reply_has_no_warning(tmp_path, embedder, capsys) -> None:
+    from slurmsage.generation.prompt import NOT_FOUND
+
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    _run(["ask", "capital of France?"], tmp_path, embedder, llm=FakeLLM(NOT_FOUND))
+
+    assert capsys.readouterr().err == ""
+
+
+def test_ask_on_empty_index_tells_how_to_build_it(tmp_path, embedder, capsys) -> None:
+    assert _run(["ask", "anything"], tmp_path, embedder) == 1
+
+    assert "slurmsage ingest" in capsys.readouterr().err
 
 
 def test_missing_command_shows_usage(tmp_path, embedder, capsys) -> None:
