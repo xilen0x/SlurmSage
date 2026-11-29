@@ -25,7 +25,14 @@ evals/            # Reference questions to measure answer quality
 
 ## Development
 
-Requires [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/) and, to run ingestion and queries,
+[Ollama](https://ollama.com) with the embedding model (~270 MB):
+
+```bash
+ollama pull nomic-embed-text
+```
+
+Tests do not need Ollama: they use in-memory fakes.
 
 ```bash
 uv sync
