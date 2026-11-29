@@ -21,6 +21,9 @@ dependencies = [
     "sqlite-vec>=0.1.9",
 ]
 
+[project.scripts]
+slurmsage = "slurmsage.api.cli:main"
+
 [project.urls]
 Repository = "https://github.com/xilen0x/SlurmSage"
 

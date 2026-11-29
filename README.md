@@ -23,6 +23,16 @@ src/slurmsage/
 evals/            # Reference questions to measure answer quality
 ```
 
+## Usage
+
+```bash
+uv run slurmsage ingest                          # download, chunk and index the docs
+uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
+```
+
+`ingest` is incremental: only new or changed chunks are embedded, so re-running it
+is fast. The first run embeds ~950 chunks and takes several minutes on CPU.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and, to run ingestion and queries,
