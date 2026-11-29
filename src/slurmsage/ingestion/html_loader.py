@@ -31,7 +31,10 @@ def parse_slurm_html(html: str, source_url: str) -> Document:
     # block boundaries instead of selecting specific tags (which loses bare text).
     preformatted: list[str] = []
     for pre in section.find_all("pre"):
-        preformatted.append(pre.get_text().strip("\n"))
+        # Drop blank lines inside <pre>: in Document.text a blank line always means
+        # "paragraph break", which is what the chunker splits on.
+        lines = [line.rstrip() for line in pre.get_text().split("\n")]
+        preformatted.append("\n".join(line for line in lines if line))
         pre.replace_with(_BREAK + _PRE_TOKEN.format(len(preformatted) - 1) + _BREAK)
     for heading in section.find_all(["h2", "h3"]):
         heading.replace_with(_BREAK + _heading(heading) + _BREAK)
@@ -54,8 +57,10 @@ def _title(soup: BeautifulSoup) -> str:
 
 def _heading(el: Tag) -> str:
     marker = "##" if el.name == "h2" else "###"
-    anchor = el.find("a", id=True)
-    suffix = f" {{#{anchor['id']}}}" if isinstance(anchor, Tag) else ""
+    # Pages put the anchor either on the heading itself or on an inner <a id=...>.
+    inner = el.find("a", id=True)
+    anchor = el.get("id") or (inner["id"] if isinstance(inner, Tag) else None)
+    suffix = f" {{#{anchor}}}" if anchor else ""
     return f"{marker} {el.get_text(' ', strip=True)}{suffix}"
 
 

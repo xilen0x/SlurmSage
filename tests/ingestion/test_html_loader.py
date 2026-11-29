@@ -79,6 +79,30 @@ def test_keeps_bare_text_not_wrapped_in_a_block_tag() -> None:
     )
 
 
+def test_blank_lines_inside_pre_are_collapsed_so_paragraph_breaks_stay_unambiguous() -> None:
+    page = """<html><body><div class="section">
+    <pre>$ cat myscript
+#!/bin/sh
+
+srun hostname</pre>
+    </div></body></html>"""
+
+    doc = parse_slurm_html(page, URL)
+
+    assert doc.text == "$ cat myscript\n#!/bin/sh\nsrun hostname"
+
+
+def test_anchor_set_as_heading_id_is_kept() -> None:
+    page = """<html><body><div class="section">
+    <h2 id="overview">Overview<a class="slurm_link" href="#overview"></a></h2>
+    <p>Slurm is a cluster manager.</p>
+    </div></body></html>"""
+
+    doc = parse_slurm_html(page, URL)
+
+    assert doc.text.startswith("## Overview {#overview}\n\n")
+
+
 def test_page_without_section_div_raises() -> None:
     import pytest
 
