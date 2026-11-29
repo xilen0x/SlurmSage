@@ -13,13 +13,13 @@ from pathlib import Path
 from slurmsage.adapters.http_fetcher import CachedHttpFetcher
 from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder, OllamaUnavailableError
 from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
-from slurmsage.domain.models import ScoredChunk
 from slurmsage.domain.ports import ChunkStore, Embedder
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.ingestion.chunker import chunk_document
 from slurmsage.ingestion.indexer import index_chunks
 from slurmsage.ingestion.pipeline import Fetch, load_documents
 from slurmsage.ingestion.sources import SLURM_DOC_URLS
+from slurmsage.retrieval.hybrid import MODES, Retriever
 
 _PREVIEW_CHARS = 300
 
@@ -50,9 +50,10 @@ def main(
         services = services_factory(args.data_dir)
         if args.command == "ingest":
             return _ingest(services, sources)
+        retriever = Retriever(services.embedder, services.store, mode=args.mode)
         if args.command == "eval":
-            return _eval(services, args.cases, args.k)
-        return _search(services, args.query, args.k)
+            return _eval(services, retriever, args.cases, args.k)
+        return _search(services, retriever, args.query, args.k)
     except (OllamaUnavailableError, IncompatibleIndexError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -76,6 +77,7 @@ def _parser() -> argparse.ArgumentParser:
     search = commands.add_parser("search", help="show the chunks retrieved for a query")
     search.add_argument("query", help="question to search for")
     search.add_argument("-k", type=int, default=5, help="number of results (default: 5)")
+    _add_mode_option(search)
     evaluation = commands.add_parser("eval", help="measure retrieval quality (hit@k, MRR)")
     evaluation.add_argument(
         "--cases",
@@ -84,7 +86,18 @@ def _parser() -> argparse.ArgumentParser:
         help="JSONL file with reference cases (default: evals/retrieval.jsonl)",
     )
     evaluation.add_argument("-k", type=int, default=5, help="top k to consider (default: 5)")
+    _add_mode_option(evaluation)
     return parser
+
+
+def _add_mode_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--mode",
+        choices=MODES,
+        # dense is the default because it scores best on evals/retrieval.jsonl (see README).
+        default="dense",
+        help="dense (embeddings), keyword (BM25) or hybrid (both, fused) (default: dense)",
+    )
 
 
 def _ingest(services: Services, sources: Sequence[str]) -> int:
@@ -99,10 +112,6 @@ def _ingest(services: Services, sources: Sequence[str]) -> int:
     return 0
 
 
-def _retrieve(services: Services, query: str, k: int) -> list[ScoredChunk]:
-    return services.store.search(services.embedder.embed_query(query), k=k)
-
-
 def _index_is_empty(services: Services) -> bool:
     if services.store.content_hashes():
         return False
@@ -110,10 +119,10 @@ def _index_is_empty(services: Services) -> bool:
     return True
 
 
-def _eval(services: Services, cases_path: Path, k: int) -> int:
+def _eval(services: Services, retriever: Retriever, cases_path: Path, k: int) -> int:
     if _index_is_empty(services):
         return 1
-    report = evaluate(load_cases(cases_path), lambda q, n: _retrieve(services, q, n), k)
+    report = evaluate(load_cases(cases_path), retriever.retrieve, k)
     width = max(len(r.case.case_id) for r in report.results)
     for result in report.results:
         case_id = result.case.case_id.ljust(width)
@@ -124,15 +133,15 @@ def _eval(services: Services, cases_path: Path, k: int) -> int:
             print(f"MISS  {case_id}  top1={top}")
     print(
         f"\nhit@{report.k}: {report.hit_rate:.2f}  MRR: {report.mrr:.2f}"
-        f"  ({len(report.results)} cases)"
+        f"  ({len(report.results)} cases)  mode={retriever.mode}"
     )
     return 0
 
 
-def _search(services: Services, query: str, k: int) -> int:
+def _search(services: Services, retriever: Retriever, query: str, k: int) -> int:
     if _index_is_empty(services):
         return 1
-    results = _retrieve(services, query, k)
+    results = retriever.retrieve(query, k)
     for rank, result in enumerate(results, start=1):
         chunk = result.chunk
         location = " > ".join(p for p in (chunk.doc_title, chunk.section) if p)

@@ -94,6 +94,83 @@ def test_vectors_with_another_dimension_are_refused(tmp_path: Path) -> None:
         store.upsert([_chunk(2)], [[1.0, 0.0, 0.0]])
 
 
+def _keyword_store(tmp_path: Path) -> SqliteVecStore:
+    store = _store(tmp_path)
+    store.upsert(
+        [
+            _chunk(1, "--mem=<size> Specify the real memory required per node."),
+            _chunk(2, "Job arrays offer a mechanism for submitting many similar jobs."),
+            _chunk(3, "memory memory memory: memory limits are enforced per job step."),
+        ],
+        [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+    )
+    return store
+
+
+def test_keyword_search_ranks_by_bm25(tmp_path: Path) -> None:
+    results = _keyword_store(tmp_path).keyword_search("memory per node", k=5)
+
+    assert [r.chunk.chunk_id for r in results] == [_chunk(1).chunk_id, _chunk(3).chunk_id]
+    assert results[0].score > results[1].score
+
+
+def test_keyword_search_matches_word_variants(tmp_path: Path) -> None:
+    [result] = _keyword_store(tmp_path).keyword_search("how to submit an array", k=5)
+
+    assert result.chunk.chunk_id == _chunk(2).chunk_id
+
+
+def test_keyword_search_tolerates_fts_syntax_in_user_input(tmp_path: Path) -> None:
+    store = _keyword_store(tmp_path)
+
+    results = store.keyword_search('what is "--mem=<size>"? (NOT) AND * :', k=5)
+
+    assert results[0].chunk.chunk_id == _chunk(1).chunk_id
+
+
+def test_keyword_search_with_no_words_returns_nothing(tmp_path: Path) -> None:
+    assert _keyword_store(tmp_path).keyword_search("?!", k=5) == []
+
+
+def test_keyword_search_ignores_conversational_stopwords(tmp_path: Path) -> None:
+    store = _keyword_store(tmp_path)
+    store.upsert([_chunk(9, "How do I do it? How can I see my thing?")], [[0.5, 0.5]])
+
+    results = store.keyword_search("How do I set the memory for my job?", k=5)
+
+    assert _chunk(9).chunk_id not in [r.chunk.chunk_id for r in results]
+    assert results[0].chunk.chunk_id in {_chunk(1).chunk_id, _chunk(3).chunk_id}
+
+
+def test_query_made_only_of_stopwords_returns_nothing(tmp_path: Path) -> None:
+    store = _keyword_store(tmp_path)
+    store.upsert([_chunk(9, "How do I do it?")], [[0.5, 0.5]])
+
+    assert store.keyword_search("how do I", k=5) == []
+
+
+def test_keyword_search_follows_upserts_and_deletes(tmp_path: Path) -> None:
+    store = _keyword_store(tmp_path)
+
+    store.upsert([_chunk(1, "now about gpus")], [[1.0, 0.0]])
+    store.delete([_chunk(3).chunk_id])
+
+    assert store.keyword_search("memory", k=5) == []
+    assert [r.chunk.text for r in store.keyword_search("gpus", k=5)] == ["now about gpus"]
+
+
+def test_index_built_before_keyword_search_is_backfilled_on_open(tmp_path: Path) -> None:
+    import sqlite3
+
+    _keyword_store(tmp_path).close()
+    with sqlite3.connect(tmp_path / "index.sqlite3") as db:  # simulate an older index
+        db.execute("DROP TABLE chunks_fts")
+
+    results = _store(tmp_path).keyword_search("arrays", k=5)
+
+    assert [r.chunk.chunk_id for r in results] == [_chunk(2).chunk_id]
+
+
 def test_chunks_and_vectors_must_match_in_length(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="2 chunks but 1 vectors"):
         _store(tmp_path).upsert([_chunk(1), _chunk(2)], [[1.0, 0.0]])

@@ -132,6 +132,34 @@ def test_eval_prints_each_case_and_the_summary_metrics(tmp_path, embedder, capsy
     assert "hit@1: 0.50  MRR: 0.50  (2 cases)" in out
 
 
+def test_search_supports_keyword_mode(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    assert _run(["search", "memory per node", "--mode", "keyword"], tmp_path, embedder) == 0
+
+    out = capsys.readouterr().out
+    assert "sbatch > OPTIONS" in out
+    assert "Job Array" not in out
+
+
+def test_eval_reports_the_retrieval_mode(tmp_path, embedder, capsys) -> None:
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(
+        '{"id": "mem", "question": "memory per node", "relevant": [{"text_contains": "--mem"}]}\n'
+    )
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    _run(["eval", "--cases", str(cases), "--mode", "hybrid"], tmp_path, embedder)
+    hybrid_out = capsys.readouterr().out
+    _run(["eval", "--cases", str(cases)], tmp_path, embedder)
+    default_out = capsys.readouterr().out
+
+    assert "mode=hybrid" in hybrid_out
+    assert "mode=dense" in default_out
+
+
 def test_missing_command_shows_usage(tmp_path, embedder, capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         _run([], tmp_path, embedder)

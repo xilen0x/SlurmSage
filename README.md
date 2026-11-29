@@ -39,9 +39,24 @@ with criteria describing which chunks are relevant. `slurmsage eval` reports:
 - **hit@k**: share of questions with at least one relevant chunk in the top k.
 - **MRR**: mean of 1/rank of the first relevant chunk (0 if missing).
 
-| Retrieval | hit@1 | hit@5 | MRR@5 |
-|---|---|---|---|
-| Dense only (`nomic-embed-text`) | 0.53 | 0.67 | 0.58 |
+Select the strategy with `--mode` on `search` and `eval`:
+
+| `--mode` | Retrieval | hit@1 | hit@5 | MRR@5 |
+|---|---|---|---|---|
+| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | **0.53** | 0.67 | **0.58** |
+| `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.27 | 0.40 | 0.31 |
+| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.27 | **0.73** | 0.42 |
+
+Findings so far (15 cases, so one case moves hit@k by ~7 points):
+
+- **Hybrid did not beat dense.** It finds one more answer in the top 5 but ranks
+  answers lower. Plain RRF weighs a weak BM25 ranking as much as the stronger dense
+  one, so dense stays the default.
+- **Conversational words mislead BM25.** In technical docs, words like "how", "I"
+  and "my" are rare, so BM25 weighted them heavily and favoured FAQ entries phrased
+  as questions. Removing query stopwords raised BM25 hit@5 from 0.33 to 0.40.
+- **Next:** a larger eval set before tuning further (weighted fusion, reranking),
+  to avoid fitting the noise of 15 cases.
 
 `ingest` is incremental: only new or changed chunks are embedded, so re-running it
 is fast. The first run embeds ~950 chunks and takes several minutes on CPU.

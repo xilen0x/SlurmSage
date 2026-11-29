@@ -5,9 +5,12 @@ Layout:
 - `vec_chunks`: vec0 virtual table with the embeddings (cosine distance),
   keyed by the `chunks` rowid. Created on the first upsert, once the vector
   dimension is known.
+- `chunks_fts`: FTS5 full-text index (BM25) over title, section and text,
+  keyed by the same rowid. Indexes created before it existed are backfilled.
 - `meta`: which embedding model and dimension built this index.
 """
 
+import re
 import sqlite3
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -16,6 +19,22 @@ import sqlite_vec
 
 from slurmsage.domain.models import Chunk, ScoredChunk
 from slurmsage.domain.ports import Vector
+
+# Standard English stopwords, removed from keyword queries only. In technical docs
+# conversational words ("how", "I", "my") are *rare*, so BM25 would weigh them
+# heavily and favour chunks phrased as questions (FAQ) over the actual answer.
+_STOPWORDS = frozenset(
+    """
+    a about above after again against all am an and any are as at be because been before
+    being below between both but by can could did do does doing down during each few for
+    from further had has have having he her here hers herself him himself his how i if in
+    into is it its itself just me more most my myself no nor not now of off on once only
+    or other our ours ourselves out over own same she should so some such than that the
+    their theirs them themselves then there these they this those through to too under
+    until up very was we were what when where which while who whom why will with would you
+    your yours yourself yourselves
+    """.split()
+)
 
 
 class IncompatibleIndexError(RuntimeError):
@@ -58,6 +77,10 @@ class SqliteVecStore:
                     "INSERT INTO vec_chunks (chunk_rowid, embedding) VALUES (?, ?)",
                     (cursor.lastrowid, sqlite_vec.serialize_float32(vector)),
                 )
+                self._db.execute(
+                    "INSERT INTO chunks_fts (rowid, doc_title, section, text) VALUES (?, ?, ?, ?)",
+                    (cursor.lastrowid, chunk.doc_title, chunk.section, chunk.text),
+                )
 
     def delete(self, chunk_ids: Iterable[str]) -> None:
         with self._db:
@@ -86,6 +109,28 @@ class SqliteVecStore:
         # Cosine distance is 1 - cosine similarity; expose similarity (higher = closer).
         return [ScoredChunk(Chunk(*row[:5]), score=1.0 - row[5]) for row in rows]
 
+    def keyword_search(self, query: str, k: int) -> list[ScoredChunk]:
+        """BM25 full-text search. Any word may match (OR); rarer words weigh more."""
+        tokens = re.findall(r"\w+", query.lower())
+        words = dict.fromkeys(t for t in tokens if t not in _STOPWORDS)
+        if not words:
+            return []
+        # Quote every word so user input is never parsed as FTS5 syntax (NOT, *, :, ...).
+        fts_query = " OR ".join(f'"{w}"' for w in words)
+        rows = self._db.execute(
+            """
+            SELECT c.chunk_id, c.source_url, c.doc_title, c.section, c.text,
+                   bm25(chunks_fts) AS rank
+            FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid
+            WHERE chunks_fts MATCH ?
+            ORDER BY rank
+            LIMIT ?
+            """,
+            (fts_query, k),
+        ).fetchall()
+        # SQLite's bm25() is lower-is-better (negative); flip it so higher = better.
+        return [ScoredChunk(Chunk(*row[:5]), score=-row[5]) for row in rows]
+
     def close(self) -> None:
         self._db.close()
 
@@ -104,6 +149,20 @@ class SqliteVecStore:
             )
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            self._db.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5("
+                "doc_title, section, text, tokenize='porter unicode61')"
+            )
+            self._backfill_fts()
+
+    def _backfill_fts(self) -> None:
+        """Fill the full-text index for indexes built before it existed."""
+        (indexed,) = self._db.execute("SELECT count(*) FROM chunks_fts").fetchone()
+        if indexed == 0:
+            self._db.execute(
+                "INSERT INTO chunks_fts (rowid, doc_title, section, text)"
+                " SELECT rowid, doc_title, section, text FROM chunks"
             )
 
     def _check_model(self, embedding_model: str) -> None:
@@ -141,6 +200,7 @@ class SqliteVecStore:
             return
         if self._dimension() is not None:
             self._db.execute("DELETE FROM vec_chunks WHERE chunk_rowid = ?", found)
+        self._db.execute("DELETE FROM chunks_fts WHERE rowid = ?", found)
         self._db.execute("DELETE FROM chunks WHERE rowid = ?", found)
 
     def _dimension(self) -> int | None:
