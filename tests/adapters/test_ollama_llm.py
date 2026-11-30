@@ -63,5 +63,5 @@ def test_unreachable_server_explains_how_to_fix_it() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
-    with pytest.raises(OllamaUnavailableError, match="ollama pull qwen2.5-coder:3b"):
+    with pytest.raises(OllamaUnavailableError, match="ollama pull qwen2.5-coder:7b"):
         _chat(handler).complete("s", "u")

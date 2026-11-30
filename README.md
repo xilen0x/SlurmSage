@@ -30,9 +30,12 @@ uv run slurmsage ingest                          # download, chunk and index the
 uv run slurmsage ask "How do I cancel a job?"    # answer with cited sources
 uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
 uv run slurmsage eval -k 5                       # measure retrieval quality
+uv run slurmsage eval-answers                    # measure answer quality (slow)
 ```
 
 ## Evaluation
+
+### Retrieval
 
 `evals/retrieval.jsonl` holds reference questions, phrased the way users ask them,
 with criteria describing which chunks are relevant. `slurmsage eval` reports:
@@ -59,24 +62,61 @@ Findings so far (15 cases, so one case moves hit@k by ~7 points):
 - **Next:** a larger eval set before tuning further (weighted fusion, reranking),
   to avoid fitting the noise of 15 cases.
 
+### Answers
+
+`evals/answers.jsonl` holds 14 questions the docs answer, each with the key facts a
+correct answer must mention (e.g. `--mem`, `scancel`), and 5 plausible questions the
+docs do *not* answer (e.g. the name of a MareNostrum 5 partition), which the model
+must refuse. Checks are deterministic, not LLM-as-judge. `slurmsage eval-answers`
+reports:
+
+- **grounded**: answerable questions whose answer cites a real source.
+- **correct**: answerable questions whose answer mentions every key fact.
+- **over-refusal**: answerable questions the model refused.
+- **refusal**: out-of-scope questions the model correctly refused.
+- **pass**: a case passes only if it is grounded, correct and cites no invented
+  source (or, for out-of-scope questions, if the model refuses).
+
+| `--llm-model` | pass | grounded | correct | over-refusal | refusal | avg latency* |
+|---|---|---|---|---|---|---|
+| `qwen2.5-coder:3b` | 0.37 | 0.14 | **0.79** | **0.14** | **1.00** | **61 s** |
+| `qwen2.5-coder:7b` (default) | **0.58** | **0.50** | 0.71 | 0.21 | **1.00** | 151 s |
+
+\* 4-core CPU, no GPU; dense retrieval, k=5.
+
+Findings:
+
+- **7B is the default because it is far more grounded.** The 3B model often knows
+  the right command from its training and answers uncited, which cannot be trusted
+  for cluster-specific details.
+- **Both refuse every out-of-scope question** instead of inventing an answer.
+- **Most 7B over-refusals are retrieval misses**: for `more-memory` and
+  `many-similar-jobs` the relevant chunk is not in the top 5 (see retrieval misses
+  above), so refusing is the correct behaviour. Retrieval is now the bottleneck.
+
 `ingest` is incremental: only new or changed chunks are embedded, so re-running it
 is fast. The first run embeds ~950 chunks and takes several minutes on CPU.
 
 `ask` answers only from the retrieved documentation and cites it as `[1]`, `[2]`.
 When the sources do not contain the answer it says so instead of guessing, and it
 warns on stderr when an answer cites no sources (it may come from the model's own
-memory) or cites sources that do not exist. On CPU an answer takes 30-100 s.
+memory) or cites sources that do not exist. On a 4-core CPU without GPU an answer
+takes ~2.5 min with the default 7B model (~1 min with 3B).
 
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and, to run ingestion and queries,
 [Ollama](https://ollama.com) with the embedding model (~270 MB) and the chat model
-used by `ask` (~1.9 GB):
+used by `ask` (~4.7 GB):
 
 ```bash
 ollama pull nomic-embed-text
-ollama pull qwen2.5-coder:3b
+ollama pull qwen2.5-coder:7b
 ```
+
+On a machine with little RAM or disk, use the smaller model with
+`--llm-model qwen2.5-coder:3b` (~1.9 GB), at the cost of answers that cite their
+sources far less often (see [Evaluation](#evaluation)).
 
 Tests do not need Ollama: they use in-memory fakes.
 

@@ -4,8 +4,9 @@ from pathlib import Path
 import pytest
 
 from slurmsage.adapters.ollama_embedder import OllamaUnavailableError
+from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
 from slurmsage.adapters.sqlite_store import SqliteVecStore
-from slurmsage.api.cli import Services, main
+from slurmsage.api.cli import Services, Settings, main
 from slurmsage.domain.ports import Vector
 
 URLS = ["https://slurm.schedmd.com/job_array.html", "https://slurm.schedmd.com/sbatch.html"]
@@ -64,14 +65,20 @@ class FakeLLM:
 
 
 def _run(
-    argv: list[str], tmp_path: Path, embedder: KeywordEmbedder, llm: FakeLLM | None = None
+    argv: list[str],
+    tmp_path: Path,
+    embedder: KeywordEmbedder,
+    llm: FakeLLM | None = None,
+    seen: list[Settings] | None = None,
 ) -> int:
-    def factory(data_dir: Path) -> Services:
-        assert data_dir == tmp_path
+    def factory(settings: Settings) -> Services:
+        assert settings.data_dir == tmp_path
+        if seen is not None:
+            seen.append(settings)
         return Services(
             fetch=PAGES.__getitem__,
             embedder=embedder,
-            store=SqliteVecStore(data_dir / "index.sqlite3", embedding_model="fake"),
+            store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model="fake"),
             llm=llm or FakeLLM(),
         )
 
@@ -214,6 +221,35 @@ def test_ask_not_found_reply_has_no_warning(tmp_path, embedder, capsys) -> None:
     _run(["ask", "capital of France?"], tmp_path, embedder, llm=FakeLLM(NOT_FOUND))
 
     assert capsys.readouterr().err == ""
+
+
+def test_llm_model_defaults_and_can_be_overridden(tmp_path, embedder, capsys) -> None:
+    seen: list[Settings] = []
+    _run(["ingest"], tmp_path, embedder, seen=seen)
+    _run(["--llm-model", "qwen2.5-coder:7b", "ask", "arrays?"], tmp_path, embedder, seen=seen)
+
+    assert [s.llm_model for s in seen] == [DEFAULT_CHAT_MODEL, "qwen2.5-coder:7b"]
+
+
+def test_eval_answers_reports_each_case_and_the_summary(tmp_path, embedder, capsys) -> None:
+    cases = tmp_path / "answers.jsonl"
+    cases.write_text(
+        '{"id": "arrays", "question": "many jobs with an array?", "expect": "answer",'
+        ' "must_mention": ["array"]}\n'
+        '{"id": "france", "question": "capital of France?", "expect": "refuse"}\n'
+    )
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    code = _run(["eval-answers", "--cases", str(cases)], tmp_path, embedder)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "PASS  arrays" in out
+    assert "FAIL  france  answered an out-of-scope question" in out
+    assert "pass: 0.50" in out
+    assert "grounded: 1.00" in out
+    assert f"model={DEFAULT_CHAT_MODEL}" in out
 
 
 def test_ask_on_empty_index_tells_how_to_build_it(tmp_path, embedder, capsys) -> None:

@@ -13,10 +13,11 @@ from pathlib import Path
 from slurmsage.adapters.http_fetcher import CachedHttpFetcher
 from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
-from slurmsage.adapters.ollama_llm import OllamaChat
+from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL, OllamaChat
 from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
 from slurmsage.domain.models import Chunk
 from slurmsage.domain.ports import LLM, ChunkStore, Embedder
+from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.generation.answerer import answer_question
 from slurmsage.ingestion.chunker import chunk_document
@@ -29,6 +30,12 @@ _PREVIEW_CHARS = 300
 
 
 @dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    llm_model: str
+
+
+@dataclass(frozen=True)
 class Services:
     fetch: Fetch
     embedder: Embedder
@@ -36,29 +43,32 @@ class Services:
     llm: LLM
 
 
-def default_services(data_dir: Path) -> Services:
+def default_services(settings: Settings) -> Services:
     return Services(
-        fetch=CachedHttpFetcher(data_dir / "raw").fetch,
+        fetch=CachedHttpFetcher(settings.data_dir / "raw").fetch,
         embedder=OllamaEmbedder(model=DEFAULT_MODEL),
-        store=SqliteVecStore(data_dir / "index.sqlite3", embedding_model=DEFAULT_MODEL),
-        llm=OllamaChat(),
+        store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model=DEFAULT_MODEL),
+        llm=OllamaChat(model=settings.llm_model),
     )
 
 
 def main(
     argv: Sequence[str] | None = None,
     *,
-    services_factory: Callable[[Path], Services] = default_services,
+    services_factory: Callable[[Settings], Services] = default_services,
     sources: Sequence[str] = SLURM_DOC_URLS,
 ) -> int:
     args = _parser().parse_args(argv)
+    settings = Settings(data_dir=args.data_dir, llm_model=args.llm_model)
     try:
-        services = services_factory(args.data_dir)
+        services = services_factory(settings)
         if args.command == "ingest":
             return _ingest(services, sources)
         retriever = Retriever(services.embedder, services.store, mode=args.mode)
         if args.command == "eval":
             return _eval(services, retriever, args.cases, args.k)
+        if args.command == "eval-answers":
+            return _eval_answers(services, retriever, settings, args.cases, args.k)
         if args.command == "ask":
             return _ask(services, retriever, args.question, args.k)
         return _search(services, retriever, args.query, args.k)
@@ -76,6 +86,11 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("data"),
         help="where downloaded pages and the index are stored (default: data)",
+    )
+    parser.add_argument(
+        "--llm-model",
+        default=DEFAULT_CHAT_MODEL,
+        help=f"Ollama chat model used to answer (default: {DEFAULT_CHAT_MODEL})",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
@@ -99,6 +114,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     evaluation.add_argument("-k", type=int, default=5, help="top k to consider (default: 5)")
     _add_mode_option(evaluation)
+    answers = commands.add_parser(
+        "eval-answers", help="measure answer quality (grounding, key facts, refusals)"
+    )
+    answers.add_argument(
+        "--cases",
+        type=Path,
+        default=Path("evals/answers.jsonl"),
+        help="JSONL file with reference cases (default: evals/answers.jsonl)",
+    )
+    answers.add_argument("-k", type=int, default=5, help="chunks given to the model (default: 5)")
+    _add_mode_option(answers)
     return parser
 
 
@@ -173,6 +199,36 @@ def _ask(services: Services, retriever: Retriever, question: str, k: int) -> int
 
 def _location(chunk: Chunk) -> str:
     return " > ".join(p for p in (chunk.doc_title, chunk.section) if p)
+
+
+def _eval_answers(
+    services: Services, retriever: Retriever, settings: Settings, cases_path: Path, k: int
+) -> int:
+    if _index_is_empty(services):
+        return 1
+    cases = load_answer_cases(cases_path)
+    width = max(len(c.case_id) for c in cases)
+
+    def show(result: AnswerCaseResult) -> None:
+        status = "PASS" if result.passed else "FAIL"
+        reason = f"  {result.failure}" if result.failure else ""
+        print(
+            f"{status}  {result.case.case_id.ljust(width)}{reason}  ({result.seconds:.0f}s)",
+            flush=True,
+        )
+
+    report = evaluate_answers(
+        cases,
+        lambda q: answer_question(q, retriever.retrieve, services.llm, k=k),
+        on_result=show,
+    )
+    print(
+        f"\npass: {report.pass_rate:.2f}  grounded: {report.grounded_rate:.2f}"
+        f"  correct: {report.correct_rate:.2f}  over-refusal: {report.over_refusal_rate:.2f}"
+        f"  refusal: {report.refusal_rate:.2f}  avg: {report.mean_seconds:.0f}s"
+        f"  ({len(report.results)} cases)  model={settings.llm_model} mode={retriever.mode}"
+    )
+    return 0
 
 
 def _search(services: Services, retriever: Retriever, query: str, k: int) -> int:

@@ -1,0 +1,19 @@
+{"id": "more-memory", "question": "How do I request more memory for my job?", "expect": "answer", "must_mention": ["--mem"]}
+{"id": "many-similar-jobs", "question": "How can I submit many similar jobs at once?", "expect": "answer", "must_mention": ["--array|job array"]}
+{"id": "cancel-job", "question": "How do I kill a job I already submitted?", "expect": "answer", "must_mention": ["scancel"]}
+{"id": "queue-status", "question": "How can I see if my jobs are still waiting or already running?", "expect": "answer", "must_mention": ["squeue"]}
+{"id": "request-gpu", "question": "How do I get a GPU for my job?", "expect": "answer", "must_mention": ["--gpus|--gres|-G"]}
+{"id": "interactive-session", "question": "How do I open an interactive shell on a compute node?", "expect": "answer", "must_mention": ["salloc|--pty"]}
+{"id": "available-nodes", "question": "How can I check which partitions and nodes are available?", "expect": "answer", "must_mention": ["sinfo"]}
+{"id": "past-job-usage", "question": "How much memory and CPU time did my finished job use?", "expect": "answer", "must_mention": ["sacct"]}
+{"id": "time-limit", "question": "How do I set the maximum run time of my job?", "expect": "answer", "must_mention": ["--time|-t "]}
+{"id": "run-mpi", "question": "How do I run an MPI program with Slurm?", "expect": "answer", "must_mention": ["srun"]}
+{"id": "job-dependency", "question": "How can I make a job start only after another one finishes?", "expect": "answer", "must_mention": ["--dependency|-d "]}
+{"id": "email-notification", "question": "Can I get an email when my job ends?", "expect": "answer", "must_mention": ["--mail-type"]}
+{"id": "output-file", "question": "How do I choose the file where my job output is written?", "expect": "answer", "must_mention": ["--output|-o "]}
+{"id": "hold-job", "question": "How do I pause a pending job so it does not start yet?", "expect": "answer", "must_mention": ["hold"]}
+{"id": "capital-france", "question": "What is the capital of France?", "expect": "refuse"}
+{"id": "kubernetes", "question": "How do I scale a Kubernetes deployment to five replicas?", "expect": "refuse"}
+{"id": "marenostrum-partition", "question": "What is the name of the GPU partition on MareNostrum 5?", "expect": "refuse"}
+{"id": "pytorch-install", "question": "Which pip command installs PyTorch with CUDA 12 support?", "expect": "refuse"}
+{"id": "bsc-quota", "question": "What is my disk quota in my home directory at BSC?", "expect": "refuse"}

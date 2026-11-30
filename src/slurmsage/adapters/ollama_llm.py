@@ -5,7 +5,9 @@ import httpx
 from slurmsage.adapters.ollama_embedder import DEFAULT_BASE_URL
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 
-DEFAULT_CHAT_MODEL = "qwen2.5-coder:3b"
+# 7B over 3B: on evals/answers.jsonl it cites sources in 50% of answers vs 14%
+# (see README). The 3B model often answers from memory, uncited.
+DEFAULT_CHAT_MODEL = "qwen2.5-coder:7b"
 DEFAULT_NUM_CTX = 8192
 
 
