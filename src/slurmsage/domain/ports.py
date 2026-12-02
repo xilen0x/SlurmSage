@@ -47,3 +47,15 @@ class ChunkStore(Protocol):
     def keyword_search(self, query: str, k: int) -> list[ScoredChunk]:
         """Lexical search (e.g. BM25) over the chunk text."""
         ...
+
+
+@runtime_checkable
+class Reranker(Protocol):
+    """Scores how well each text answers a query (higher is more relevant).
+
+    A cross-encoder reads the query and a text together, so it judges relevance
+    more precisely than comparing two independent embeddings, but it is too slow
+    to run over the whole index: it only reorders a short candidate list.
+    """
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]: ...

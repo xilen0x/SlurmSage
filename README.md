@@ -31,6 +31,7 @@ uv run slurmsage ask "How do I cancel a job?"    # answer with cited sources
 uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
 uv run slurmsage eval -k 5                       # measure retrieval quality
 uv run slurmsage eval-answers                    # measure answer quality (slow)
+uv run slurmsage ask "..." --mode hybrid --rerank  # rerank candidates with a cross-encoder
 ```
 
 ## Evaluation
@@ -43,13 +44,18 @@ with criteria describing which chunks are relevant. `slurmsage eval` reports:
 - **hit@k**: share of questions with at least one relevant chunk in the top k.
 - **MRR**: mean of 1/rank of the first relevant chunk (0 if missing).
 
-Select the strategy with `--mode` on `search` and `eval`:
+Select the strategy with `--mode` on `search`, `ask`, `eval` and `eval-answers`.
+`--rerank` reorders the top 20 candidates of any mode with a local cross-encoder
+(`Xenova/ms-marco-MiniLM-L-6-v2` via fastembed, ONNX on CPU, ~80 MB downloaded to
+`data/models` on first use):
 
 | `--mode` | Retrieval | hit@1 | hit@5 | MRR@5 |
 |---|---|---|---|---|
-| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | **0.42** | 0.68 | **0.54** |
+| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | 0.42 | 0.68 | 0.54 |
 | `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.28 | 0.45 | 0.35 |
-| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.25 | **0.70** | 0.40 |
+| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.25 | 0.70 | 0.40 |
+| `dense --rerank` | Dense top 20, reordered by the cross-encoder | 0.47 | **0.75** | 0.57 |
+| `hybrid --rerank` | Hybrid top 20, reordered by the cross-encoder | **0.50** | **0.75** | **0.60** |
 
 A text criterion matches a chunk's section label as well as its text, since the
 label is part of what is embedded, indexed and shown to the model.
@@ -70,10 +76,19 @@ Findings so far (40 cases, so one case moves hit@k by ~2.5 points):
 - **Hybrid did not beat dense.** It finds one more answer in the top 5 but ranks
   answers lower. Plain RRF weighs a weak BM25 ranking as much as the stronger dense
   one, so dense stays the default.
+- **A cross-encoder reranker fixes near misses.** Embeddings compare a query and
+  a chunk encoded separately, so a related chunk (the `SLURM_NPROCS` variable)
+  can outrank the answer (`--ntasks`). A cross-encoder reads both together.
+  Reordering the hybrid top 20 raised hit@1 from 0.42 (dense) to 0.50 and MRR
+  from 0.54 to 0.60, for ~1.4 s per query on CPU. Hybrid gains most because the
+  reranker no longer trusts RRF's order, only its wider candidate list. Of the
+  rerankers fastembed ships, MiniLM-L-12 and `bge-reranker-base` scored within
+  1-2 cases of MiniLM-L-6 at 2-6x the cost, and `jina-reranker-v1-tiny` made
+  results worse. Candidates beyond 20 did not help.
 - **Conversational words mislead BM25.** In technical docs, words like "how", "I"
   and "my" are rare, so BM25 weighted them heavily and favoured FAQ entries phrased
   as questions. Removing query stopwords raised BM25 hit@5 from 0.33 to 0.40.
-- **Next:** retry weighted fusion and reranking on the new chunks.
+- **Next:** make `--mode hybrid --rerank` the default.
 
 ### Answers
 
@@ -94,7 +109,8 @@ reports:
 |---|---|---|---|---|---|---|
 | `qwen2.5-coder:3b` | 0.37 | 0.14 | **0.79** | **0.14** | **1.00** | **61 s** |
 | `qwen2.5-coder:7b` (default) | 0.58 | 0.50 | 0.71 | 0.21 | **1.00** | 151 s |
-| `qwen2.5-coder:7b`, one chunk per option | **0.68** | **0.64** | 0.71 | 0.21 | **1.00** | 98 s |
+| `qwen2.5-coder:7b`, one chunk per option | 0.68 | 0.64 | 0.71 | 0.21 | **1.00** | 98 s |
+| `qwen2.5-coder:7b`, one chunk per option, `--mode hybrid --rerank` | **0.74** | **0.86** | **0.79** | **0.00** | **1.00** | 123 s |
 
 \* 4-core CPU, no GPU; dense retrieval, k=5. Rows before the last used the
 size-split OPTIONS chunks.
@@ -109,6 +125,10 @@ Findings:
   rose from 0.58 to 0.68 and grounded from 0.50 to 0.64, and shorter chunks cut
   average latency from 151 s to 98 s. With 19 cases one case is ~5 points, so
   read this as a direction, not a precise gain.
+- **Reranking ended over-refusals.** With `--mode hybrid --rerank` the model
+  found the source for every answerable question: over-refusal fell from 0.21 to
+  0.00 and grounded rose from 0.64 to 0.86. The remaining failures are answers
+  that skip a key fact (`squeue`, `sacct`, `--time`) or cite nothing.
 - **Most 7B over-refusals are retrieval misses**: for `more-memory` and
   `many-similar-jobs` the relevant chunk is not in the top 5 (see retrieval misses
   above), so refusing is the correct behaviour. Retrieval is now the bottleneck.

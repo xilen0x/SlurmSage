@@ -5,12 +5,15 @@ fooled by phrasing; BM25 rewards exact, rare words ("memory", "dependency") but
 knows no synonyms. Hybrid fuses both rankings with Reciprocal Rank Fusion:
 each ranking contributes 1 / (RRF_K + rank) per chunk. It fuses *ranks*, not
 scores, because cosine similarities and BM25 scores live on different scales.
+
+Any mode can be followed by a reranker (a cross-encoder) that rescores a deeper
+candidate list against the query and keeps the best k.
 """
 
 from collections.abc import Sequence
 
 from slurmsage.domain.models import ScoredChunk
-from slurmsage.domain.ports import ChunkStore, Embedder
+from slurmsage.domain.ports import ChunkStore, Embedder, Reranker
 
 RRF_K = 60  # standard constant from the original RRF paper (Cormack et al., 2009)
 MODES = ("dense", "keyword", "hybrid")
@@ -37,6 +40,7 @@ class Retriever:
         *,
         mode: str = "dense",
         candidates: int = 20,
+        reranker: Reranker | None = None,
     ) -> None:
         if mode not in MODES:
             raise ValueError(f"unknown retrieval mode {mode!r}; expected one of {MODES}")
@@ -44,12 +48,27 @@ class Retriever:
         self._store = store
         self._mode = mode
         self._candidates = candidates
+        self._reranker = reranker
 
     @property
     def mode(self) -> str:
         return self._mode
 
+    @property
+    def label(self) -> str:
+        """Mode plus `+rerank` when a reranker is used, for reports."""
+        return f"{self._mode}+rerank" if self._reranker else self._mode
+
     def retrieve(self, query: str, k: int) -> list[ScoredChunk]:
+        if self._reranker is None:
+            return self._first_stage(query, k)
+        candidates = self._first_stage(query, max(k, self._candidates))
+        scores = self._reranker.score(query, [c.chunk.embedding_text for c in candidates])
+        rescored = [ScoredChunk(c.chunk, score=s) for c, s in zip(candidates, scores, strict=True)]
+        # sorted() is stable: ties keep the first-stage order.
+        return sorted(rescored, key=lambda r: r.score, reverse=True)[:k]
+
+    def _first_stage(self, query: str, k: int) -> list[ScoredChunk]:
         if self._mode == "dense":
             return self._store.search(self._embedder.embed_query(query), k=k)
         if self._mode == "keyword":

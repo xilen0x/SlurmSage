@@ -78,3 +78,51 @@ def test_hybrid_fetches_more_candidates_than_k_from_each_ranking() -> None:
 def test_unknown_mode_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown retrieval mode 'fuzzy'"):
         Retriever(FakeEmbedder(), FakeStore(), mode="fuzzy")
+
+
+class ReverseAlphabetReranker:
+    """Fake reranker: scores texts so that later letters rank first."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query, texts):
+        self.calls.append((query, list(texts)))
+        return [float(ord(t[-1])) for t in texts]
+
+
+def test_reranker_reorders_candidates_and_keeps_its_scores() -> None:
+    retriever = Retriever(FakeEmbedder(), FakeStore(), reranker=ReverseAlphabetReranker())
+
+    results = retriever.retrieve("q", k=2)
+
+    assert _ids(results) == ["c", "b"]
+    assert [r.score for r in results] == [float(ord("c")), float(ord("b"))]
+
+
+def test_reranker_scores_more_candidates_than_k_using_their_embedding_text() -> None:
+    store = FakeStore()
+    reranker = ReverseAlphabetReranker()
+
+    Retriever(FakeEmbedder(), store, reranker=reranker, candidates=20).retrieve("q", k=1)
+
+    assert store.requested == [("dense", 20)]
+    chunks = _scored("a", "b", "c")
+    assert reranker.calls == [("q", [c.chunk.embedding_text for c in chunks])]
+
+
+def test_reranker_applies_after_hybrid_fusion() -> None:
+    store = FakeStore()
+
+    results = Retriever(
+        FakeEmbedder(), store, mode="hybrid", reranker=ReverseAlphabetReranker(), candidates=20
+    ).retrieve("q", k=2)
+
+    assert store.requested == [("dense", 20), ("keyword", 20)]
+    assert _ids(results) == ["d", "c"]
+
+
+def test_label_names_the_mode_and_whether_results_are_reranked() -> None:
+    assert Retriever(FakeEmbedder(), FakeStore(), mode="hybrid").label == "hybrid"
+    reranked = Retriever(FakeEmbedder(), FakeStore(), reranker=ReverseAlphabetReranker())
+    assert reranked.label == "dense+rerank"

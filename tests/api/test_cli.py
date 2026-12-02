@@ -64,12 +64,24 @@ class FakeLLM:
         return self.reply
 
 
+class MemFirstReranker:
+    """Fake reranker: ranks chunks that mention --mem first."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.calls += 1
+        return [float("--mem" in t) for t in texts]
+
+
 def _run(
     argv: list[str],
     tmp_path: Path,
     embedder: KeywordEmbedder,
     llm: FakeLLM | None = None,
     seen: list[Settings] | None = None,
+    reranker: MemFirstReranker | None = None,
 ) -> int:
     def factory(settings: Settings) -> Services:
         assert settings.data_dir == tmp_path
@@ -80,6 +92,7 @@ def _run(
             embedder=embedder,
             store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model="fake"),
             llm=llm or FakeLLM(),
+            reranker=reranker or MemFirstReranker(),
         )
 
     return main(["--data-dir", str(tmp_path), *argv], services_factory=factory, sources=URLS)
@@ -176,6 +189,36 @@ def test_eval_reports_the_retrieval_mode(tmp_path, embedder, capsys) -> None:
 
     assert "mode=hybrid" in hybrid_out
     assert "mode=dense" in default_out
+
+
+def test_rerank_flag_reorders_results_and_is_reported(tmp_path, embedder, capsys) -> None:
+    cases = tmp_path / "cases.jsonl"
+    cases.write_text(
+        '{"id": "arrays", "question": "job arrays",'
+        ' "relevant": [{"url_prefix": "https://slurm.schedmd.com/job_array.html"}]}\n'
+    )
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    assert _run(["search", "job arrays", "-k", "1", "--rerank"], tmp_path, embedder) == 0
+    search_out = capsys.readouterr().out
+    assert _run(["eval", "--cases", str(cases), "-k", "1", "--rerank"], tmp_path, embedder) == 0
+    eval_out = capsys.readouterr().out
+
+    assert "sbatch > OPTIONS" in search_out
+    assert "Job Array" not in search_out
+    assert "MISS  arrays" in eval_out
+    assert "mode=dense+rerank" in eval_out
+
+
+def test_reranker_is_not_used_without_the_flag(tmp_path, embedder, capsys) -> None:
+    reranker = MemFirstReranker()
+    _run(["ingest"], tmp_path, embedder, reranker=reranker)
+
+    _run(["search", "job arrays", "-k", "1"], tmp_path, embedder, reranker=reranker)
+
+    assert "Job Array Support > Overview" in capsys.readouterr().out
+    assert reranker.calls == 0
 
 
 def test_ask_prints_the_answer_and_only_the_cited_sources(tmp_path, embedder, capsys) -> None:

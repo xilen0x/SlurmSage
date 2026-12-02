@@ -10,13 +10,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from slurmsage.adapters.fastembed_reranker import DEFAULT_RERANK_MODEL, FastembedReranker
 from slurmsage.adapters.http_fetcher import CachedHttpFetcher
 from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL, OllamaChat
 from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
 from slurmsage.domain.models import Chunk
-from slurmsage.domain.ports import LLM, ChunkStore, Embedder
+from slurmsage.domain.ports import LLM, ChunkStore, Embedder, Reranker
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.generation.answerer import answer_question
@@ -41,6 +42,7 @@ class Services:
     embedder: Embedder
     store: ChunkStore
     llm: LLM
+    reranker: Reranker
 
 
 def default_services(settings: Settings) -> Services:
@@ -49,6 +51,7 @@ def default_services(settings: Settings) -> Services:
         embedder=OllamaEmbedder(model=DEFAULT_MODEL),
         store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model=DEFAULT_MODEL),
         llm=OllamaChat(model=settings.llm_model),
+        reranker=FastembedReranker(cache_dir=settings.data_dir / "models"),
     )
 
 
@@ -64,7 +67,12 @@ def main(
         services = services_factory(settings)
         if args.command == "ingest":
             return _ingest(services, sources)
-        retriever = Retriever(services.embedder, services.store, mode=args.mode)
+        retriever = Retriever(
+            services.embedder,
+            services.store,
+            mode=args.mode,
+            reranker=services.reranker if args.rerank else None,
+        )
         if args.command == "eval":
             return _eval(services, retriever, args.cases, args.k)
         if args.command == "eval-answers":
@@ -136,6 +144,12 @@ def _add_mode_option(parser: argparse.ArgumentParser) -> None:
         default="dense",
         help="dense (embeddings), keyword (BM25) or hybrid (both, fused) (default: dense)",
     )
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="reorder the top candidates with a local cross-encoder "
+        f"({DEFAULT_RERANK_MODEL}, downloaded on first use)",
+    )
 
 
 def _ingest(services: Services, sources: Sequence[str]) -> int:
@@ -171,7 +185,7 @@ def _eval(services: Services, retriever: Retriever, cases_path: Path, k: int) ->
             print(f"MISS  {case_id}  top1={top}")
     print(
         f"\nhit@{report.k}: {report.hit_rate:.2f}  MRR: {report.mrr:.2f}"
-        f"  ({len(report.results)} cases)  mode={retriever.mode}"
+        f"  ({len(report.results)} cases)  mode={retriever.label}"
     )
     return 0
 
@@ -226,7 +240,7 @@ def _eval_answers(
         f"\npass: {report.pass_rate:.2f}  grounded: {report.grounded_rate:.2f}"
         f"  correct: {report.correct_rate:.2f}  over-refusal: {report.over_refusal_rate:.2f}"
         f"  refusal: {report.refusal_rate:.2f}  avg: {report.mean_seconds:.0f}s"
-        f"  ({len(report.results)} cases)  model={settings.llm_model} mode={retriever.mode}"
+        f"  ({len(report.results)} cases)  model={settings.llm_model} mode={retriever.label}"
     )
     return 0
 
