@@ -8,6 +8,10 @@ from typing import Protocol
 DEFAULT_RERANK_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"
 
 
+class RerankerUnavailableError(RuntimeError):
+    """The cross-encoder model could not be downloaded or loaded."""
+
+
 class CrossEncoder(Protocol):
     def rerank(self, query: str, documents: Sequence[str]) -> Iterable[float]: ...
 
@@ -45,5 +49,17 @@ class FastembedReranker:
         if not texts:
             return []
         if self._encoder is None:
-            self._encoder = self._factory(self._model_name, self._cache_dir)
+            self._encoder = self._load()
         return [float(s) for s in self._encoder.rerank(query, list(texts))]
+
+    def _load(self) -> CrossEncoder:
+        try:
+            return self._factory(self._model_name, self._cache_dir)
+        except Exception as exc:
+            # Download, import and ONNX failures all surface here; they are
+            # environment problems, so report them like an unreachable Ollama.
+            raise RerankerUnavailableError(
+                f"Cannot load the reranker model {self._model_name}: {str(exc).rstrip('.')}. "
+                "The first --rerank run downloads it, so check your network "
+                "connection, or run the command without --rerank."
+            ) from exc

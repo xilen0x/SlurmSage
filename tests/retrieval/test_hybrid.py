@@ -126,3 +126,14 @@ def test_label_names_the_mode_and_whether_results_are_reranked() -> None:
     assert Retriever(FakeEmbedder(), FakeStore(), mode="hybrid").label == "hybrid"
     reranked = Retriever(FakeEmbedder(), FakeStore(), reranker=ReverseAlphabetReranker())
     assert reranked.label == "dense+rerank"
+
+
+def test_label_reports_a_reranker_even_if_it_is_falsy() -> None:
+    class EmptyLookingReranker(ReverseAlphabetReranker):
+        def __len__(self) -> int:
+            return 0
+
+    retriever = Retriever(FakeEmbedder(), FakeStore(), reranker=EmptyLookingReranker())
+
+    assert retriever.label == "dense+rerank"
+    assert _ids(retriever.retrieve("q", k=1)) == ["c"]

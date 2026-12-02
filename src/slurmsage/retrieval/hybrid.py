@@ -57,7 +57,7 @@ class Retriever:
     @property
     def label(self) -> str:
         """Mode plus `+rerank` when a reranker is used, for reports."""
-        return f"{self._mode}+rerank" if self._reranker else self._mode
+        return f"{self._mode}+rerank" if self._reranker is not None else self._mode
 
     def retrieve(self, query: str, k: int) -> list[ScoredChunk]:
         if self._reranker is None:

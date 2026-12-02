@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from slurmsage.adapters.fastembed_reranker import RerankerUnavailableError
 from slurmsage.adapters.ollama_embedder import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
 from slurmsage.adapters.sqlite_store import SqliteVecStore
@@ -73,6 +74,11 @@ class MemFirstReranker:
     def score(self, query: str, texts: Sequence[str]) -> list[float]:
         self.calls += 1
         return [float("--mem" in t) for t in texts]
+
+
+class DownReranker(MemFirstReranker):
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        raise RerankerUnavailableError("Cannot load the reranker model fake: offline")
 
 
 def _run(
@@ -219,6 +225,44 @@ def test_reranker_is_not_used_without_the_flag(tmp_path, embedder, capsys) -> No
 
     assert "Job Array Support > Overview" in capsys.readouterr().out
     assert reranker.calls == 0
+
+
+def test_ask_with_rerank_answers_from_the_reranked_sources(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    assert _run(["ask", "job arrays", "-k", "1", "--rerank"], tmp_path, embedder) == 0
+
+    out = capsys.readouterr().out
+    assert "Sources:\n[1] sbatch > OPTIONS" in out
+    assert "Job Array" not in out
+
+
+def test_eval_answers_reports_reranked_mode(tmp_path, embedder, capsys) -> None:
+    cases = tmp_path / "answers.jsonl"
+    cases.write_text('{"id": "france", "question": "capital of France?", "expect": "refuse"}\n')
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    _run(
+        ["eval-answers", "--cases", str(cases), "--mode", "hybrid", "--rerank"], tmp_path, embedder
+    )
+
+    assert "mode=hybrid+rerank" in capsys.readouterr().out
+
+
+def test_reranker_that_cannot_load_is_reported_without_a_traceback(
+    tmp_path, embedder, capsys
+) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    code = _run(["search", "job arrays", "--rerank"], tmp_path, embedder, reranker=DownReranker())
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err.startswith("error: Cannot load the reranker model fake")
+    assert "Traceback" not in err
 
 
 def test_ask_prints_the_answer_and_only_the_cited_sources(tmp_path, embedder, capsys) -> None:

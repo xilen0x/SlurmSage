@@ -10,7 +10,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from slurmsage.adapters.fastembed_reranker import DEFAULT_RERANK_MODEL, FastembedReranker
+from slurmsage.adapters.fastembed_reranker import (
+    DEFAULT_RERANK_MODEL,
+    FastembedReranker,
+    RerankerUnavailableError,
+)
 from slurmsage.adapters.http_fetcher import CachedHttpFetcher
 from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
@@ -80,7 +84,7 @@ def main(
         if args.command == "ask":
             return _ask(services, retriever, args.question, args.k)
         return _search(services, retriever, args.query, args.k)
-    except (OllamaUnavailableError, IncompatibleIndexError) as exc:
+    except (OllamaUnavailableError, IncompatibleIndexError, RerankerUnavailableError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
