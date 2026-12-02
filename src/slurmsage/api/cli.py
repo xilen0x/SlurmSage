@@ -141,18 +141,19 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _add_mode_option(parser: argparse.ArgumentParser) -> None:
+    # hybrid + rerank is the default because it scores best on both evals (see README).
     parser.add_argument(
         "--mode",
         choices=MODES,
-        # dense is the default because it scores best on evals/retrieval.jsonl (see README).
-        default="dense",
-        help="dense (embeddings), keyword (BM25) or hybrid (both, fused) (default: dense)",
+        default="hybrid",
+        help="dense (embeddings), keyword (BM25) or hybrid (both, fused) (default: hybrid)",
     )
     parser.add_argument(
         "--rerank",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=True,
         help="reorder the top candidates with a local cross-encoder "
-        f"({DEFAULT_RERANK_MODEL}, downloaded on first use)",
+        f"({DEFAULT_RERANK_MODEL}, downloaded on first use) (default: on)",
     )
 
 

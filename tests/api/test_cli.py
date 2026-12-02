@@ -8,7 +8,7 @@ from slurmsage.adapters.ollama_embedder import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
 from slurmsage.adapters.sqlite_store import SqliteVecStore
 from slurmsage.api.cli import Services, Settings, main
-from slurmsage.domain.ports import Vector
+from slurmsage.domain.ports import Reranker, Vector
 
 URLS = ["https://slurm.schedmd.com/job_array.html", "https://slurm.schedmd.com/sbatch.html"]
 PAGES = {
@@ -76,6 +76,17 @@ class MemFirstReranker:
         return [float("--mem" in t) for t in texts]
 
 
+class KeepOrderReranker:
+    """Fake reranker: keeps the first-stage order, so it only proves it was called."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.calls += 1
+        return [-float(i) for i in range(len(texts))]
+
+
 class DownReranker(MemFirstReranker):
     def score(self, query: str, texts: Sequence[str]) -> list[float]:
         raise RerankerUnavailableError("Cannot load the reranker model fake: offline")
@@ -87,7 +98,7 @@ def _run(
     embedder: KeywordEmbedder,
     llm: FakeLLM | None = None,
     seen: list[Settings] | None = None,
-    reranker: MemFirstReranker | None = None,
+    reranker: Reranker | None = None,
 ) -> int:
     def factory(settings: Settings) -> Services:
         assert settings.data_dir == tmp_path
@@ -98,7 +109,7 @@ def _run(
             embedder=embedder,
             store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model="fake"),
             llm=llm or FakeLLM(),
-            reranker=reranker or MemFirstReranker(),
+            reranker=reranker or KeepOrderReranker(),
         )
 
     return main(["--data-dir", str(tmp_path), *argv], services_factory=factory, sources=URLS)
@@ -188,13 +199,13 @@ def test_eval_reports_the_retrieval_mode(tmp_path, embedder, capsys) -> None:
     _run(["ingest"], tmp_path, embedder)
     capsys.readouterr()
 
-    _run(["eval", "--cases", str(cases), "--mode", "hybrid"], tmp_path, embedder)
-    hybrid_out = capsys.readouterr().out
+    _run(["eval", "--cases", str(cases), "--mode", "dense", "--no-rerank"], tmp_path, embedder)
+    dense_out = capsys.readouterr().out
     _run(["eval", "--cases", str(cases)], tmp_path, embedder)
     default_out = capsys.readouterr().out
 
-    assert "mode=hybrid" in hybrid_out
-    assert "mode=dense" in default_out
+    assert "mode=dense\n" in dense_out
+    assert "mode=hybrid+rerank" in default_out
 
 
 def test_rerank_flag_reorders_results_and_is_reported(tmp_path, embedder, capsys) -> None:
@@ -206,9 +217,13 @@ def test_rerank_flag_reorders_results_and_is_reported(tmp_path, embedder, capsys
     _run(["ingest"], tmp_path, embedder)
     capsys.readouterr()
 
-    assert _run(["search", "job arrays", "-k", "1", "--rerank"], tmp_path, embedder) == 0
+    mem_first = MemFirstReranker()
+
+    search = ["search", "job arrays", "-k", "1", "--mode", "dense", "--rerank"]
+    assert _run(search, tmp_path, embedder, reranker=mem_first) == 0
     search_out = capsys.readouterr().out
-    assert _run(["eval", "--cases", str(cases), "-k", "1", "--rerank"], tmp_path, embedder) == 0
+    evaluation = ["eval", "--cases", str(cases), "-k", "1", "--mode", "dense", "--rerank"]
+    assert _run(evaluation, tmp_path, embedder, reranker=mem_first) == 0
     eval_out = capsys.readouterr().out
 
     assert "sbatch > OPTIONS" in search_out
@@ -217,21 +232,35 @@ def test_rerank_flag_reorders_results_and_is_reported(tmp_path, embedder, capsys
     assert "mode=dense+rerank" in eval_out
 
 
-def test_reranker_is_not_used_without_the_flag(tmp_path, embedder, capsys) -> None:
+def test_reranking_is_on_by_default(tmp_path, embedder, capsys) -> None:
     reranker = MemFirstReranker()
-    _run(["ingest"], tmp_path, embedder, reranker=reranker)
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
 
     _run(["search", "job arrays", "-k", "1"], tmp_path, embedder, reranker=reranker)
+
+    assert "sbatch > OPTIONS" in capsys.readouterr().out
+    assert reranker.calls == 1
+
+
+def test_no_rerank_flag_skips_the_reranker(tmp_path, embedder, capsys) -> None:
+    reranker = MemFirstReranker()
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    _run(["search", "job arrays", "-k", "1", "--no-rerank"], tmp_path, embedder, reranker=reranker)
 
     assert "Job Array Support > Overview" in capsys.readouterr().out
     assert reranker.calls == 0
 
 
-def test_ask_with_rerank_answers_from_the_reranked_sources(tmp_path, embedder, capsys) -> None:
+def test_ask_answers_from_the_reranked_sources(tmp_path, embedder, capsys) -> None:
     _run(["ingest"], tmp_path, embedder)
     capsys.readouterr()
 
-    assert _run(["ask", "job arrays", "-k", "1", "--rerank"], tmp_path, embedder) == 0
+    code = _run(["ask", "job arrays", "-k", "1"], tmp_path, embedder, reranker=MemFirstReranker())
+
+    assert code == 0
 
     out = capsys.readouterr().out
     assert "Sources:\n[1] sbatch > OPTIONS" in out
@@ -244,9 +273,7 @@ def test_eval_answers_reports_reranked_mode(tmp_path, embedder, capsys) -> None:
     _run(["ingest"], tmp_path, embedder)
     capsys.readouterr()
 
-    _run(
-        ["eval-answers", "--cases", str(cases), "--mode", "hybrid", "--rerank"], tmp_path, embedder
-    )
+    _run(["eval-answers", "--cases", str(cases)], tmp_path, embedder)
 
     assert "mode=hybrid+rerank" in capsys.readouterr().out
 
@@ -257,7 +284,7 @@ def test_reranker_that_cannot_load_is_reported_without_a_traceback(
     _run(["ingest"], tmp_path, embedder)
     capsys.readouterr()
 
-    code = _run(["search", "job arrays", "--rerank"], tmp_path, embedder, reranker=DownReranker())
+    code = _run(["search", "job arrays"], tmp_path, embedder, reranker=DownReranker())
 
     err = capsys.readouterr().err
     assert code == 1

@@ -31,7 +31,7 @@ uv run slurmsage ask "How do I cancel a job?"    # answer with cited sources
 uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
 uv run slurmsage eval -k 5                       # measure retrieval quality
 uv run slurmsage eval-answers                    # measure answer quality (slow)
-uv run slurmsage ask "..." --mode hybrid --rerank  # rerank candidates with a cross-encoder
+uv run slurmsage ask "..." --mode dense --no-rerank  # faster, less accurate retrieval
 ```
 
 ## Evaluation
@@ -45,17 +45,18 @@ with criteria describing which chunks are relevant. `slurmsage eval` reports:
 - **MRR**: mean of 1/rank of the first relevant chunk (0 if missing).
 
 Select the strategy with `--mode` on `search`, `ask`, `eval` and `eval-answers`.
-`--rerank` reorders the top 20 candidates of any mode with a local cross-encoder
-(`Xenova/ms-marco-MiniLM-L-6-v2` via fastembed, ONNX on CPU, ~80 MB downloaded to
-`data/models` on first use):
+`--rerank` (on by default; `--no-rerank` turns it off) reorders the top 20
+candidates of any mode with a local cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2`
+via fastembed, ONNX on CPU, ~80 MB downloaded to `data/models` on first use). Rows
+without `--rerank` below were measured with `--no-rerank`:
 
 | `--mode` | Retrieval | hit@1 | hit@5 | MRR@5 |
 |---|---|---|---|---|
-| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | 0.42 | 0.68 | 0.54 |
+| `dense` | Embeddings (`nomic-embed-text`), cosine similarity | 0.42 | 0.68 | 0.54 |
 | `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.28 | 0.45 | 0.35 |
 | `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.25 | 0.70 | 0.40 |
 | `dense --rerank` | Dense top 20, reordered by the cross-encoder | 0.47 | **0.75** | 0.57 |
-| `hybrid --rerank` | Hybrid top 20, reordered by the cross-encoder | **0.50** | **0.75** | **0.60** |
+| `hybrid --rerank` (default) | Hybrid top 20, reordered by the cross-encoder | **0.50** | **0.75** | **0.60** |
 
 A text criterion matches a chunk's section label as well as its text, since the
 label is part of what is embedded, indexed and shown to the model.
@@ -75,7 +76,7 @@ Findings so far (40 cases, so one case moves hit@k by ~2.5 points):
   label-aware criteria, so the gain comes from the chunking alone.
 - **Hybrid did not beat dense.** It finds one more answer in the top 5 but ranks
   answers lower. Plain RRF weighs a weak BM25 ranking as much as the stronger dense
-  one, so dense stays the default.
+  one. Followed by a reranker, hybrid wins instead (see below).
 - **A cross-encoder reranker fixes near misses.** Embeddings compare a query and
   a chunk encoded separately, so a related chunk (the `SLURM_NPROCS` variable)
   can outrank the answer (`--ntasks`). A cross-encoder reads both together.
@@ -88,7 +89,9 @@ Findings so far (40 cases, so one case moves hit@k by ~2.5 points):
 - **Conversational words mislead BM25.** In technical docs, words like "how", "I"
   and "my" are rare, so BM25 weighted them heavily and favoured FAQ entries phrased
   as questions. Removing query stopwords raised BM25 hit@5 from 0.33 to 0.40.
-- **Next:** make `--mode hybrid --rerank` the default.
+- **Hybrid + rerank is the default.** It scores best on both evals. Use
+  `--mode dense --no-rerank` to skip the reranker download and its ~1.4 s per
+  query.
 
 ### Answers
 
@@ -112,8 +115,8 @@ reports:
 | `qwen2.5-coder:7b`, one chunk per option | 0.68 | 0.64 | 0.71 | 0.21 | **1.00** | 98 s |
 | `qwen2.5-coder:7b`, one chunk per option, `--mode hybrid --rerank` | **0.74** | **0.86** | **0.79** | **0.00** | **1.00** | 123 s |
 
-\* 4-core CPU, no GPU; dense retrieval, k=5. Rows before the last used the
-size-split OPTIONS chunks.
+\* 4-core CPU, no GPU; k=5. All rows but the last used dense retrieval; the
+first two also used the size-split OPTIONS chunks.
 
 Findings:
 
