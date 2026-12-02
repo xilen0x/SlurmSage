@@ -16,6 +16,7 @@ classifiers = [
 ]
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "fastembed>=0.9.1",
     "httpx>=0.29.0",
     "lxml>=6.2.0",
     "sqlite-vec>=0.1.9",
