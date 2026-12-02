@@ -47,20 +47,27 @@ Select the strategy with `--mode` on `search` and `eval`:
 
 | `--mode` | Retrieval | hit@1 | hit@5 | MRR@5 |
 |---|---|---|---|---|
-| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | **0.53** | 0.67 | **0.58** |
-| `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.27 | 0.40 | 0.31 |
-| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.27 | **0.73** | 0.42 |
+| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | **0.38** | 0.53 | **0.43** |
+| `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.20 | 0.33 | 0.25 |
+| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.28 | **0.55** | 0.37 |
 
-Findings so far (15 cases, so one case moves hit@k by ~7 points):
+Findings so far (40 cases, so one case moves hit@k by ~2.5 points):
 
+- **The first 15 cases were optimistic.** Growing the set to 40 cases, which now
+  cover every ingested page, dropped dense hit@5 from 0.67 to 0.53. The ranking of
+  the three modes did not change.
 - **Hybrid did not beat dense.** It finds one more answer in the top 5 but ranks
   answers lower. Plain RRF weighs a weak BM25 ranking as much as the stronger dense
   one, so dense stays the default.
+- **Command-line options are the weak spot.** Most misses ask about a single option
+  (`--ntasks`, `--partition`, `--error`). A man page's whole OPTIONS section is
+  split by size, so a chunk starts mid-option, mixes several options, and often
+  holds the wanted one near its end, which dilutes its embedding.
 - **Conversational words mislead BM25.** In technical docs, words like "how", "I"
   and "my" are rare, so BM25 weighted them heavily and favoured FAQ entries phrased
   as questions. Removing query stopwords raised BM25 hit@5 from 0.33 to 0.40.
-- **Next:** a larger eval set before tuning further (weighted fusion, reranking),
-  to avoid fitting the noise of 15 cases.
+- **Next:** chunk man-page OPTIONS one option per chunk, then retry weighted
+  fusion and reranking.
 
 ### Answers
 
