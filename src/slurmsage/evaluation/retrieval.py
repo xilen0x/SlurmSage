@@ -19,8 +19,11 @@ Retrieve = Callable[[str, int], list[ScoredChunk]]
 
 @dataclass(frozen=True, slots=True)
 class Criterion:
-    """A chunk is relevant if its URL starts with `url_prefix` and its text
-    contains `text_contains` (each condition is skipped when empty)."""
+    """A chunk is relevant if its URL starts with `url_prefix` and its section
+    label or text contains `text_contains` (each condition is skipped when empty).
+
+    The section label counts because a man-page option is its own chunk, with
+    the option name in the label; retrieval and the prompt both see the label."""
 
     url_prefix: str = ""
     text_contains: str = ""
@@ -30,7 +33,9 @@ class Criterion:
             raise ValueError("a criterion needs url_prefix or text_contains")
 
     def matches(self, chunk: Chunk) -> bool:
-        return chunk.source_url.startswith(self.url_prefix) and self.text_contains in chunk.text
+        return chunk.source_url.startswith(self.url_prefix) and (
+            self.text_contains in chunk.section or self.text_contains in chunk.text
+        )
 
 
 @dataclass(frozen=True, slots=True)

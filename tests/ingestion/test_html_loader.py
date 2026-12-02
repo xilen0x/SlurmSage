@@ -103,6 +103,47 @@ def test_anchor_set_as_heading_id_is_kept() -> None:
     assert doc.text.startswith("## Overview {#overview}\n\n")
 
 
+OPTIONS_PAGE = """<html><body><div class="section">
+<h2>OPTIONS<a class="slurm_link" id="SECTION_OPTIONS"></a></h2>
+<dl compact>
+<dt><B>-A</B>, <B>--account</B>=&lt;<I>account</I>&gt;<a id="OPT_account"></a></dt>
+<dd>Charge resources used by this job to specified account.</dd>
+<dt><B>--acctg-freq</B>=&lt;<I>datatype</I>&gt;<a class="slurm_link" id="OPT_acctg-freq"></a></dt>
+<dd>Define the sampling interval.
+<dl compact>
+<dt><B>task</B><a class="slurm_link" id="OPT_task"></a></dt>
+<dd>Sampling interval for task accounting.</dd>
+</dl>
+</dd>
+<dt><B>plain</B></dt>
+<dd>A term without an option anchor.</dd>
+</dl>
+</div></body></html>"""
+
+
+def test_each_anchored_option_becomes_a_subheading_linked_to_its_anchor() -> None:
+    doc = parse_slurm_html(OPTIONS_PAGE, URL)
+
+    assert "### -A, --account=<account> {#OPT_account}" in doc.text
+    assert "### --acctg-freq=<datatype> {#OPT_acctg-freq}" in doc.text
+    assert doc.text.index("{#OPT_account}") < doc.text.index("Charge resources")
+
+
+def test_option_values_nested_in_an_option_stay_inside_it() -> None:
+    doc = parse_slurm_html(OPTIONS_PAGE, URL)
+
+    assert "{#OPT_task}" not in doc.text
+    assert "### task" not in doc.text
+    assert "\n\ntask\n\nSampling interval for task accounting." in doc.text
+
+
+def test_terms_without_an_option_anchor_stay_plain_text() -> None:
+    doc = parse_slurm_html(OPTIONS_PAGE, URL)
+
+    assert "### plain" not in doc.text
+    assert "\n\nplain\n\nA term without an option anchor." in doc.text
+
+
 def test_page_without_section_div_raises() -> None:
     import pytest
 

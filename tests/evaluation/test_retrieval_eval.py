@@ -26,6 +26,21 @@ def test_criterion_matches_by_url_prefix_and_or_text() -> None:
     )
 
 
+def test_text_criterion_also_matches_the_section_label() -> None:
+    # One chunk per man-page option: the option name lives in the section label.
+    option = Chunk(
+        "n",
+        "https://slurm.schedmd.com/sbatch.html#OPT_ntasks",
+        "sbatch",
+        "OPTIONS > -n, --ntasks=<number>",
+        "Advises Slurm about the number of tasks.",
+    )
+
+    assert Criterion(text_contains="--ntasks=<number>").matches(option)
+    assert Criterion(text_contains="number of tasks").matches(option)
+    assert not Criterion(text_contains="--nodes").matches(option)
+
+
 def test_criterion_needs_at_least_one_condition() -> None:
     with pytest.raises(ValueError, match="url_prefix or text_contains"):
         Criterion()

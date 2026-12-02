@@ -47,27 +47,33 @@ Select the strategy with `--mode` on `search` and `eval`:
 
 | `--mode` | Retrieval | hit@1 | hit@5 | MRR@5 |
 |---|---|---|---|---|
-| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | **0.38** | 0.53 | **0.43** |
-| `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.20 | 0.33 | 0.25 |
-| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.28 | **0.55** | 0.37 |
+| `dense` (default) | Embeddings (`nomic-embed-text`), cosine similarity | **0.42** | 0.68 | **0.54** |
+| `keyword` | BM25 (SQLite FTS5, Porter stemming, query stopwords removed) | 0.28 | 0.45 | 0.35 |
+| `hybrid` | Dense + BM25 fused with Reciprocal Rank Fusion (k=60) | 0.25 | **0.70** | 0.40 |
+
+A text criterion matches a chunk's section label as well as its text, since the
+label is part of what is embedded, indexed and shown to the model.
 
 Findings so far (40 cases, so one case moves hit@k by ~2.5 points):
 
 - **The first 15 cases were optimistic.** Growing the set to 40 cases, which now
   cover every ingested page, dropped dense hit@5 from 0.67 to 0.53. The ranking of
   the three modes did not change.
+- **One chunk per man-page entry was the biggest win so far.** Man pages put every
+  option in one OPTIONS section. Split by size, a chunk started mid-option, mixed
+  several options, and often held the wanted one near its end, which diluted its
+  embedding. Each entry with its own anchor (`-n, --ntasks=<number>`, an
+  environment variable, an example) is now its own chunk, labelled and cited by
+  that anchor. Dense hit@5 rose from 0.53 to 0.68 and MRR from 0.43 to 0.54;
+  BM25 hit@5 rose from 0.33 to 0.45. The old index scored the same under the new
+  label-aware criteria, so the gain comes from the chunking alone.
 - **Hybrid did not beat dense.** It finds one more answer in the top 5 but ranks
   answers lower. Plain RRF weighs a weak BM25 ranking as much as the stronger dense
   one, so dense stays the default.
-- **Command-line options are the weak spot.** Most misses ask about a single option
-  (`--ntasks`, `--partition`, `--error`). A man page's whole OPTIONS section is
-  split by size, so a chunk starts mid-option, mixes several options, and often
-  holds the wanted one near its end, which dilutes its embedding.
 - **Conversational words mislead BM25.** In technical docs, words like "how", "I"
   and "my" are rare, so BM25 weighted them heavily and favoured FAQ entries phrased
   as questions. Removing query stopwords raised BM25 hit@5 from 0.33 to 0.40.
-- **Next:** chunk man-page OPTIONS one option per chunk, then retry weighted
-  fusion and reranking.
+- **Next:** retry weighted fusion and reranking on the new chunks.
 
 ### Answers
 
@@ -87,9 +93,11 @@ reports:
 | `--llm-model` | pass | grounded | correct | over-refusal | refusal | avg latency* |
 |---|---|---|---|---|---|---|
 | `qwen2.5-coder:3b` | 0.37 | 0.14 | **0.79** | **0.14** | **1.00** | **61 s** |
-| `qwen2.5-coder:7b` (default) | **0.58** | **0.50** | 0.71 | 0.21 | **1.00** | 151 s |
+| `qwen2.5-coder:7b` (default) | 0.58 | 0.50 | 0.71 | 0.21 | **1.00** | 151 s |
+| `qwen2.5-coder:7b`, one chunk per option | **0.68** | **0.64** | 0.71 | 0.21 | **1.00** | 98 s |
 
-\* 4-core CPU, no GPU; dense retrieval, k=5.
+\* 4-core CPU, no GPU; dense retrieval, k=5. Rows before the last used the
+size-split OPTIONS chunks.
 
 Findings:
 
@@ -97,12 +105,16 @@ Findings:
   the right command from its training and answers uncited, which cannot be trusted
   for cluster-specific details.
 - **Both refuse every out-of-scope question** instead of inventing an answer.
+- **Better chunks helped answers too.** With one chunk per man-page option, pass
+  rose from 0.58 to 0.68 and grounded from 0.50 to 0.64, and shorter chunks cut
+  average latency from 151 s to 98 s. With 19 cases one case is ~5 points, so
+  read this as a direction, not a precise gain.
 - **Most 7B over-refusals are retrieval misses**: for `more-memory` and
   `many-similar-jobs` the relevant chunk is not in the top 5 (see retrieval misses
   above), so refusing is the correct behaviour. Retrieval is now the bottleneck.
 
 `ingest` is incremental: only new or changed chunks are embedded, so re-running it
-is fast. The first run embeds ~950 chunks and takes several minutes on CPU.
+is fast. The first run embeds ~2,000 chunks and takes several minutes on CPU.
 
 `ask` answers only from the retrieved documentation and cites it as `[1]`, `[2]`.
 When the sources do not contain the answer it says so instead of guessing, and it

@@ -105,6 +105,37 @@ def test_extra_blank_lines_do_not_create_empty_or_padded_paragraphs() -> None:
     assert chunk.text == "First.\n\nSecond."
 
 
+def test_man_page_options_are_chunked_one_per_option() -> None:
+    from slurmsage.ingestion.html_loader import parse_slurm_html
+
+    page = """<html><head><title>Slurm Workload Manager - sbatch</title></head>
+    <body><div class="section">
+    <h2>OPTIONS<a id="SECTION_OPTIONS"></a></h2>
+    <dl>
+    <dt><B>-n</B>, <B>--ntasks</B>=&lt;<I>number</I>&gt;<a id="OPT_ntasks"></a></dt>
+    <dd>Advises Slurm about the number of tasks.</dd>
+    <dt><B>-p</B>, <B>--partition</B>=&lt;<I>partition_names</I>&gt;<a id="OPT_partition"></a></dt>
+    <dd>Request a specific partition.</dd>
+    </dl>
+    </div></body></html>"""
+    url = "https://slurm.schedmd.com/sbatch.html"
+
+    chunks = chunk_document(parse_slurm_html(page, url))
+
+    assert [(c.source_url, c.section, c.text) for c in chunks] == [
+        (
+            f"{url}#OPT_ntasks",
+            "OPTIONS > -n, --ntasks=<number>",
+            "Advises Slurm about the number of tasks.",
+        ),
+        (
+            f"{url}#OPT_partition",
+            "OPTIONS > -p, --partition=<partition_names>",
+            "Request a specific partition.",
+        ),
+    ]
+
+
 def test_empty_sections_produce_no_chunks() -> None:
     doc = _doc("## SEE ALSO {#SECTION_SEE_ALSO}\n\n## NAME {#SECTION_NAME}\n\nName.")
 

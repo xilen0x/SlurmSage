@@ -10,6 +10,7 @@ _TITLE_PREFIX = "Slurm Workload Manager - "
 _BLOCK_TAGS = ["p", "li", "dt", "dd", "dl", "ul", "ol", "table", "tr", "div", "br"]
 _BREAK = "\n\n"
 _PRE_TOKEN = "\x00PRE{}\x00"
+_OPTION_ANCHOR_PREFIX = "OPT_"
 
 
 def parse_slurm_html(html: str, source_url: str) -> Document:
@@ -38,6 +39,8 @@ def parse_slurm_html(html: str, source_url: str) -> Document:
         pre.replace_with(_BREAK + _PRE_TOKEN.format(len(preformatted) - 1) + _BREAK)
     for heading in section.find_all(["h2", "h3"]):
         heading.replace_with(_BREAK + _heading(heading) + _BREAK)
+    for term in _option_terms(section):
+        term.replace_with(_BREAK + _option_heading(term) + _BREAK)
     for block in section.find_all(_BLOCK_TAGS):
         block.insert_before(NavigableString(_BREAK))
         block.insert_after(NavigableString(_BREAK))
@@ -62,6 +65,31 @@ def _heading(el: Tag) -> str:
     anchor = el.get("id") or (inner["id"] if isinstance(inner, Tag) else None)
     suffix = f" {{#{anchor}}}" if anchor else ""
     return f"{marker} {el.get_text(' ', strip=True)}{suffix}"
+
+
+def _option_anchor(term: Tag) -> str | None:
+    link = term.find("a", id=lambda i: bool(i) and i.startswith(_OPTION_ANCHOR_PREFIX))
+    return link["id"] if isinstance(link, Tag) else None
+
+
+def _option_terms(section: Tag) -> list[Tag]:
+    """Man-page entries (`<dt>`) that carry their own `OPT_` anchor.
+
+    Each becomes a subheading so the chunker gives every option its own chunk:
+    split by size, an OPTIONS section mixes several options per chunk and
+    dilutes their embeddings. Terms nested in another entry's `<dd>` are values
+    of that option (e.g. `task` under `--acctg-freq`) and stay inside it.
+    """
+    return [
+        term
+        for term in section.find_all("dt")
+        if _option_anchor(term) and term.find_parent("dd") is None
+    ]
+
+
+def _option_heading(term: Tag) -> str:
+    # No separator: `<B>--account</B>=&lt;<I>account</I>&gt;` must read `--account=<account>`.
+    return f"### {' '.join(term.get_text().split())} {{#{_option_anchor(term)}}}"
 
 
 def _restore_pre(para: str, preformatted: list[str]) -> str:

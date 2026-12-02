@@ -27,7 +27,7 @@
 {"id": "why-pending", "question": "Why is my job still waiting and not starting?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/faq.html", "text_contains": "Even if resources are available to initiate your job immediately"}, {"url_prefix": "https://slurm.schedmd.com/squeue.html", "text_contains": "Reason"}]}
 {"id": "estimated-start", "question": "When will my pending job start?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/squeue.html", "text_contains": "--start"}]}
 {"id": "change-time-limit", "question": "Can I change the time limit of a job that is already in the queue?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/scontrol.html", "text_contains": "TimeLimit"}]}
-{"id": "release-job", "question": "How do I let a held job start again?", "relevant": [{"text_contains": "scontrol release"}, {"url_prefix": "https://slurm.schedmd.com/scontrol.html#SECTION_COMMANDS", "text_contains": "release"}]}
+{"id": "release-job", "question": "How do I let a held job start again?", "relevant": [{"text_contains": "scontrol release"}, {"url_prefix": "https://slurm.schedmd.com/scontrol.html#OPT_release"}]}
 {"id": "exclusive-node", "question": "How do I get a whole node for myself without sharing it with other jobs?", "relevant": [{"text_contains": "--exclusive[="}]}
 {"id": "node-feature", "question": "How do I request nodes that have a specific CPU type?", "relevant": [{"text_contains": "--constraint=<list>"}]}
 {"id": "failed-jobs", "question": "How can I list only my jobs that failed?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/sacct.html", "text_contains": "--state="}]}
@@ -35,6 +35,6 @@
 {"id": "out-of-memory", "question": "How can I tell if my job was killed for running out of memory?", "relevant": [{"text_contains": "OUT_OF_MEMORY"}]}
 {"id": "checkpoint-signal", "question": "Can Slurm warn my job before it reaches its time limit so it can save its state?", "relevant": [{"text_contains": "--signal=[{R|B}:]"}]}
 {"id": "heterogeneous-job", "question": "How do I submit one job where different parts need different resources?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/heterogeneous_jobs.html"}]}
-{"id": "launch-tasks", "question": "How do I launch parallel tasks inside my batch script?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/srun.html#SECTION_NAME"}, {"url_prefix": "https://slurm.schedmd.com/srun.html#SECTION_DESCRIPTION"}, {"url_prefix": "https://slurm.schedmd.com/srun.html#SECTION_EXAMPLES"}]}
+{"id": "launch-tasks", "question": "How do I launch parallel tasks inside my batch script?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/srun.html#SECTION_NAME"}, {"url_prefix": "https://slurm.schedmd.com/srun.html#SECTION_DESCRIPTION"}, {"url_prefix": "https://slurm.schedmd.com/srun.html#OPT_Example-"}]}
 {"id": "basic-commands", "question": "I am new to Slurm, what are the basic commands I need?", "relevant": [{"url_prefix": "https://slurm.schedmd.com/quickstart.html"}]}
 {"id": "cpu-binding", "question": "How can I pin my tasks to specific CPU cores?", "relevant": [{"text_contains": "--cpu-bind="}]}
