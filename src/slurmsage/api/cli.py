@@ -1,62 +1,31 @@
-"""Command-line entry point and composition root.
-
-This is the only module that picks concrete adapters (HTTP, Ollama, SQLite) and
-wires them into the use cases; everything else depends on ports only.
-"""
+"""Command-line entry point. Adapters are picked in `composition`."""
 
 import argparse
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from slurmsage.adapters.fastembed_reranker import (
-    DEFAULT_RERANK_MODEL,
-    FastembedReranker,
-    RerankerUnavailableError,
-)
-from slurmsage.adapters.http_fetcher import CachedHttpFetcher
-from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
-from slurmsage.adapters.ollama_errors import OllamaUnavailableError
-from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL, OllamaChat
-from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
-from slurmsage.domain.models import Chunk
-from slurmsage.domain.ports import LLM, ChunkStore, Embedder, Reranker
+from slurmsage.adapters.fastembed_reranker import DEFAULT_RERANK_MODEL
+from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
+from slurmsage.api.composition import SERVICE_ERRORS, Services, Settings, default_services
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.generation.answerer import answer_question
 from slurmsage.ingestion.chunker import chunk_document
 from slurmsage.ingestion.indexer import index_chunks
-from slurmsage.ingestion.pipeline import Fetch, load_documents
+from slurmsage.ingestion.pipeline import load_documents
 from slurmsage.ingestion.sources import SLURM_DOC_URLS
 from slurmsage.retrieval.hybrid import MODES, Retriever
 
+if TYPE_CHECKING:
+    from fastapi import FastAPI
+
+__all__ = ["Services", "Settings", "default_services", "main"]
+
+RunServer = Callable[["FastAPI", str, int], None]
+
 _PREVIEW_CHARS = 300
-
-
-@dataclass(frozen=True)
-class Settings:
-    data_dir: Path
-    llm_model: str
-
-
-@dataclass(frozen=True)
-class Services:
-    fetch: Fetch
-    embedder: Embedder
-    store: ChunkStore
-    llm: LLM
-    reranker: Reranker
-
-
-def default_services(settings: Settings) -> Services:
-    return Services(
-        fetch=CachedHttpFetcher(settings.data_dir / "raw").fetch,
-        embedder=OllamaEmbedder(model=DEFAULT_MODEL),
-        store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model=DEFAULT_MODEL),
-        llm=OllamaChat(model=settings.llm_model),
-        reranker=FastembedReranker(cache_dir=settings.data_dir / "models"),
-    )
 
 
 def main(
@@ -64,10 +33,15 @@ def main(
     *,
     services_factory: Callable[[Settings], Services] = default_services,
     sources: Sequence[str] = SLURM_DOC_URLS,
+    run_server: RunServer | None = None,
 ) -> int:
     args = _parser().parse_args(argv)
     settings = Settings(data_dir=args.data_dir, llm_model=args.llm_model)
     try:
+        if args.command == "serve":
+            return _serve(
+                lambda: services_factory(settings), args.host, args.port, run_server or _uvicorn
+            )
         services = services_factory(settings)
         if args.command == "ingest":
             return _ingest(services, sources)
@@ -84,7 +58,7 @@ def main(
         if args.command == "ask":
             return _ask(services, retriever, args.question, args.k)
         return _search(services, retriever, args.query, args.k)
-    except (OllamaUnavailableError, IncompatibleIndexError, RerankerUnavailableError) as exc:
+    except SERVICE_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
@@ -137,6 +111,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     answers.add_argument("-k", type=int, default=5, help="chunks given to the model (default: 5)")
     _add_mode_option(answers)
+    serve = commands.add_parser("serve", help="start the HTTP API and web UI")
+    serve.add_argument("--host", default="127.0.0.1", help="address to bind (default: 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8000, help="port to listen on (default: 8000)")
     return parser
 
 
@@ -155,6 +132,20 @@ def _add_mode_option(parser: argparse.ArgumentParser) -> None:
         help="reorder the top candidates with a local cross-encoder "
         f"({DEFAULT_RERANK_MODEL}, downloaded on first use) (default: on)",
     )
+
+
+def _serve(build: Callable[[], Services], host: str, port: int, run_server: RunServer) -> int:
+    # Imported here so the other commands do not pay for loading FastAPI.
+    from slurmsage.api.http import PipelineWorker, create_app
+
+    run_server(create_app(PipelineWorker(build)), host, port)
+    return 0
+
+
+def _uvicorn(app: "FastAPI", host: str, port: int) -> None:
+    import uvicorn
+
+    uvicorn.run(app, host=host, port=port)
 
 
 def _ingest(services: Services, sources: Sequence[str]) -> int:
@@ -204,7 +195,7 @@ def _ask(services: Services, retriever: Retriever, question: str, k: int) -> int
         print("\nSources:")
         numbered = {chunk.chunk_id: n for n, chunk in enumerate(answer.retrieved, start=1)}
         for chunk in answer.cited:
-            print(f"[{numbered[chunk.chunk_id]}] {_location(chunk)}\n    {chunk.source_url}")
+            print(f"[{numbered[chunk.chunk_id]}] {chunk.location}\n    {chunk.source_url}")
     if answer.found and not answer.grounded:
         print(
             "warning: the answer cites no sources; it may not be grounded in the documentation",
@@ -214,10 +205,6 @@ def _ask(services: Services, retriever: Retriever, question: str, k: int) -> int
         refs = " ".join(f"[{n}]" for n in answer.invalid_citations)
         print(f"warning: the answer cites sources that do not exist: {refs}", file=sys.stderr)
     return 0
-
-
-def _location(chunk: Chunk) -> str:
-    return " > ".join(p for p in (chunk.doc_title, chunk.section) if p)
 
 
 def _eval_answers(
@@ -256,7 +243,7 @@ def _search(services: Services, retriever: Retriever, query: str, k: int) -> int
     results = retriever.retrieve(query, k)
     for rank, result in enumerate(results, start=1):
         chunk = result.chunk
-        location = " > ".join(p for p in (chunk.doc_title, chunk.section) if p)
+        location = chunk.location
         preview = " ".join(chunk.text.split())[:_PREVIEW_CHARS]
         print(f"{rank}. [{result.score:.3f}] {location}\n   {chunk.source_url}\n   {preview}\n")
     return 0
