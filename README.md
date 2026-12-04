@@ -3,6 +3,8 @@
 RAG and agentic assistant for HPC users. SlurmSage answers questions about SLURM,
 job submission, and cluster usage, grounded in public documentation and citing its sources.
 
+New to HPC or SLURM? Start with the [SLURM primer](docs/slurm-primer.md).
+
 > Status: early development.
 
 ## Architecture
