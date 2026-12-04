@@ -1,0 +1,252 @@
+import threading
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from slurmsage.adapters.fastembed_reranker import RerankerUnavailableError
+from slurmsage.adapters.ollama_errors import OllamaUnavailableError
+from slurmsage.adapters.sqlite_store import SqliteVecStore
+from slurmsage.api.cli import Services, Settings, main
+from slurmsage.domain.ports import LLM, Reranker, Vector
+
+URLS = ["https://slurm.schedmd.com/job_array.html", "https://slurm.schedmd.com/sbatch.html"]
+PAGES = {
+    URLS[0]: (
+        "<html><head><title>Slurm Workload Manager - Job Array Support</title></head><body>"
+        '<div class="section"><h2 id="overview">Overview</h2>'
+        "<p>Job arrays submit many similar jobs.</p></div></body></html>"
+    ),
+    URLS[1]: (
+        "<html><head><title>Slurm Workload Manager - sbatch</title></head><body>"
+        '<div class="section"><h2 id="opts">OPTIONS</h2>'
+        "<p>--mem sets the memory per node.</p></div></body></html>"
+    ),
+}
+
+
+class KeywordEmbedder:
+    KEYWORDS = ("array", "mem")
+
+    def embed_documents(self, texts: Sequence[str]) -> list[Vector]:
+        return [self.embed_query(t) for t in texts]
+
+    def embed_query(self, text: str) -> Vector:
+        return [float(k in text.lower()) + 0.01 for k in self.KEYWORDS]
+
+
+class DownEmbedder(KeywordEmbedder):
+    def embed_query(self, text: str) -> Vector:
+        raise OllamaUnavailableError("Cannot reach Ollama. Run: ollama pull nomic-embed-text")
+
+
+class FakeLLM:
+    def __init__(self, reply: str = "Use job arrays [1].") -> None:
+        self.reply = reply
+        self.threads: set[str] = set()
+
+    def complete(self, system: str, user: str) -> str:
+        self.threads.add(threading.current_thread().name)
+        return self.reply
+
+
+class KeepOrderReranker:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        self.calls += 1
+        return [-float(i) for i in range(len(texts))]
+
+
+class DownReranker(KeepOrderReranker):
+    def score(self, query: str, texts: Sequence[str]) -> list[float]:
+        raise RerankerUnavailableError("Cannot load the reranker model fake: offline")
+
+
+class Server:
+    """Captures what `slurmsage serve` would hand to uvicorn."""
+
+    def __init__(self) -> None:
+        self.app: FastAPI | None = None
+        self.host = ""
+        self.port = 0
+
+    def __call__(self, app: FastAPI, host: str, port: int) -> None:
+        self.app, self.host, self.port = app, host, port
+
+
+def _factory(
+    tmp_path: Path,
+    *,
+    embedder: KeywordEmbedder | None = None,
+    llm: LLM | None = None,
+    reranker: Reranker | None = None,
+):
+    def factory(settings: Settings) -> Services:
+        # The real store is thread-bound: building it here proves that the server
+        # creates and uses the services on the same thread.
+        return Services(
+            fetch=PAGES.__getitem__,
+            embedder=embedder or KeywordEmbedder(),
+            store=SqliteVecStore(settings.data_dir / "index.sqlite3", embedding_model="fake"),
+            llm=llm or FakeLLM(),
+            reranker=reranker or KeepOrderReranker(),
+        )
+
+    return factory
+
+
+def _serve(tmp_path: Path, *argv: str, ingest: bool = True, **fakes) -> tuple[TestClient, Server]:
+    factory = _factory(tmp_path, **fakes)
+    data = ["--data-dir", str(tmp_path)]
+    if ingest:
+        assert main([*data, "ingest"], services_factory=factory, sources=URLS) == 0
+    server = Server()
+    assert main([*data, "serve", *argv], services_factory=factory, run_server=server) == 0
+    assert server.app is not None
+    return TestClient(server.app), server
+
+
+def test_serve_defaults_to_localhost_8000(tmp_path) -> None:
+    _, server = _serve(tmp_path)
+
+    assert (server.host, server.port) == ("127.0.0.1", 8000)
+
+
+def test_serve_host_and_port_can_be_overridden(tmp_path) -> None:
+    _, server = _serve(tmp_path, "--host", "0.0.0.0", "--port", "9000")
+
+    assert (server.host, server.port) == ("0.0.0.0", 9000)
+
+
+def test_health_reports_a_ready_index(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"ready": True, "chunks": 2}
+
+
+def test_health_reports_an_empty_index_as_unavailable(tmp_path) -> None:
+    client, _ = _serve(tmp_path, ingest=False)
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json() == {"ready": False, "chunks": 0}
+
+
+def test_search_returns_ranked_chunks_with_citations(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    response = client.get("/search", params={"q": "how to use job arrays", "k": 1})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "hybrid+rerank"
+    [hit] = body["results"]
+    assert hit["rank"] == 1
+    assert hit["location"] == "Job Array Support > Overview"
+    assert hit["url"] == "https://slurm.schedmd.com/job_array.html#overview"
+    assert "Job arrays submit many similar jobs." in hit["text"]
+    assert isinstance(hit["score"], float)
+
+
+def test_search_mode_and_rerank_can_be_chosen(tmp_path) -> None:
+    reranker = KeepOrderReranker()
+    client, _ = _serve(tmp_path, reranker=reranker)
+
+    response = client.get("/search", params={"q": "arrays", "mode": "keyword", "rerank": False})
+
+    assert response.json()["mode"] == "keyword"
+    assert reranker.calls == 0
+
+
+def test_search_rejects_invalid_parameters(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    assert client.get("/search").status_code == 422
+    assert client.get("/search", params={"q": "x", "mode": "fuzzy"}).status_code == 422
+    assert client.get("/search", params={"q": "x", "k": 0}).status_code == 422
+
+
+def test_ask_returns_the_answer_and_only_the_cited_sources(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    response = client.post("/ask", json={"question": "how do I submit many similar jobs?"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer"] == "Use job arrays [1]."
+    assert body["found"] is True
+    assert body["grounded"] is True
+    assert body["invalid_citations"] == []
+    assert body["mode"] == "hybrid+rerank"
+    assert body["sources"] == [
+        {
+            "number": 1,
+            "location": "Job Array Support > Overview",
+            "url": "https://slurm.schedmd.com/job_array.html#overview",
+        }
+    ]
+
+
+def test_ask_reports_ungrounded_and_invented_citations(tmp_path) -> None:
+    client, _ = _serve(tmp_path, llm=FakeLLM("Use arrays [7]."))
+
+    body = client.post("/ask", json={"question": "arrays?"}).json()
+
+    assert body["found"] is True
+    assert body["grounded"] is False
+    assert body["sources"] == []
+    assert body["invalid_citations"] == [7]
+
+
+def test_ask_rejects_an_empty_question(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    assert client.post("/ask", json={"question": ""}).status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/search?q=arrays", "/ask"])
+def test_empty_index_tells_how_to_build_it(tmp_path, path) -> None:
+    client, _ = _serve(tmp_path, ingest=False)
+
+    response = client.request("POST" if path == "/ask" else "GET", path, json={"question": "x"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "the index is empty. Run first: slurmsage ingest"}
+
+
+def test_ollama_down_is_a_clear_503(tmp_path) -> None:
+    _serve(tmp_path)  # build the index with a working embedder
+    down, _ = _serve(tmp_path, ingest=False, embedder=DownEmbedder())
+
+    response = down.get("/search", params={"q": "arrays", "mode": "dense"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Cannot reach Ollama. Run: ollama pull nomic-embed-text"}
+
+
+def test_reranker_that_cannot_load_is_a_clear_503(tmp_path) -> None:
+    client, _ = _serve(tmp_path, reranker=DownReranker())
+
+    response = client.post("/ask", json={"question": "arrays?"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Cannot load the reranker model fake: offline"}
+
+
+def test_pipeline_runs_on_one_dedicated_thread(tmp_path) -> None:
+    llm = FakeLLM()
+    client, _ = _serve(tmp_path, llm=llm)
+
+    for _ in range(3):
+        assert client.post("/ask", json={"question": "arrays?"}).status_code == 200
+
+    assert len(llm.threads) == 1
+    assert llm.threads != {threading.main_thread().name}

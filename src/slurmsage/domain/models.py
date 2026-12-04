@@ -30,14 +30,18 @@ class Chunk:
     text: str
 
     @property
+    def location(self) -> str:
+        """Human-readable position, e.g. "sbatch > --mem"."""
+        return " > ".join(p for p in (self.doc_title, self.section) if p)
+
+    @property
     def embedding_text(self) -> str:
         """Text to embed: the chunk prefixed with where it comes from.
 
         Without the prefix, a chunk like "Default is 1." carries no hint of which
         command or option it describes, and retrieval cannot match it.
         """
-        location = " > ".join(p for p in (self.doc_title, self.section) if p)
-        return f"{location}\n\n{self.text}"
+        return f"{self.location}\n\n{self.text}"
 
     @property
     def content_hash(self) -> str:

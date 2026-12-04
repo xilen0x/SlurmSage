@@ -16,10 +16,15 @@ classifiers = [
 ]
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "fastapi>=0.165.1",
     "fastembed>=0.9.1",
     "httpx>=0.29.0",
     "lxml>=6.2.0",
+    # fastapi 0.165.1 calls opentelemetry._logs.get_logger() positionally, which
+    # 1.46 made keyword-only (TypeError on every request). Drop once fastapi fixes it.
+    "opentelemetry-api>=1.44,<1.46",
     "sqlite-vec>=0.1.9",
+    "uvicorn>=0.55.0",
 ]
 
 [project.scripts]
