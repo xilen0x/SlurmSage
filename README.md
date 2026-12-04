@@ -19,7 +19,7 @@ src/slurmsage/
 ├── retrieval/    # Search over the vector index
 ├── generation/   # Prompting and LLM calls
 ├── adapters/     # Swappable vector stores and LLM providers
-└── api/          # CLI / HTTP entry points
+└── api/          # CLI, HTTP API (FastAPI) and the static web UI
 evals/            # Reference questions to measure answer quality
 ```
 
@@ -32,7 +32,34 @@ uv run slurmsage search "how to use job arrays"  # inspect what retrieval return
 uv run slurmsage eval -k 5                       # measure retrieval quality
 uv run slurmsage eval-answers                    # measure answer quality (slow)
 uv run slurmsage ask "..." --mode dense --no-rerank  # faster, less accurate retrieval
+uv run slurmsage serve                           # web UI and HTTP API on http://127.0.0.1:8000
 ```
+
+### Web UI and HTTP API
+
+`slurmsage serve [--host HOST] [--port PORT]` starts a local server. Open
+<http://127.0.0.1:8000> to ask questions in the browser: the answer streams in as
+the model writes it, each `[n]` links to its source, and a warning appears when an
+answer cites no sources or cites ones that do not exist.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | `{"ready": true, "chunks": N}`; 503 while the index is empty |
+| `GET /search?q=...&k=5&mode=hybrid&rerank=true` | ranked chunks with location and URL |
+| `POST /ask` | `{"question": "...", "k": 5, "mode": "hybrid", "rerank": true}` → answer, `found`, `grounded`, cited `sources`, `invalid_citations` |
+| `POST /ask/stream` | same request; Server-Sent Events: `token` events, then one `answer` event with the `/ask` body (or an `error` event) |
+
+Interactive docs are at `/docs`. Defaults match the CLI (hybrid retrieval with
+reranking, k=5). When Ollama is down, the index is empty or the reranker cannot
+load, endpoints answer 503 with the same message the CLI prints.
+
+All retrieval and generation runs on a single worker thread: the SQLite index
+connection is bound to the thread that opened it, and a CPU cannot usefully run
+two 7B generations at once, so requests are answered one at a time.
+
+On a CPU, expect the first word after about 2–3 minutes: the model must read
+the ~16k characters of retrieved context first (prefill), and streaming only
+hides the time spent writing.
 
 ## Evaluation
 
