@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SlurmSage</title>
+<style>
+  :root {
+    --bg: #eef1f3;
+    --panel: #f8fafb;
+    --ink: #1c2733;
+    --muted: #5b6876;
+    --rule: #c5ced6;
+    --cite: #1f5fad;
+    --warn: #8a5800;
+    --warn-bg: #fbf1dc;
+    --sans: "IBM Plex Sans", "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 17px/1.55 var(--sans);
+  }
+  .page {
+    max-width: 72rem;
+    margin: 0 auto;
+    padding: 2.5rem 1.5rem 4rem;
+  }
+  header { margin-bottom: 1.75rem; }
+  h1 {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  header p { margin: 0.25rem 0 0; color: var(--muted); max-width: 60ch; }
+
+  form {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-end;
+    border-bottom: 2px solid var(--ink);
+    padding-bottom: 0.75rem;
+  }
+  textarea {
+    flex: 1;
+    resize: vertical;
+    min-height: 3.2rem;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 500 clamp(1.3rem, 2.6vw, 1.9rem)/1.25 var(--sans);
+    letter-spacing: -0.015em;
+    padding: 0.25rem 0;
+  }
+  textarea::placeholder { color: #5f6b77; }
+  textarea:focus { outline: none; }
+  form:focus-within { border-bottom-color: var(--cite); }
+  button {
+    font: 600 1rem var(--sans);
+    color: var(--panel);
+    background: var(--ink);
+    border: 0;
+    border-radius: 3px;
+    padding: 0.7rem 1.3rem;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.45; cursor: progress; }
+  button:focus-visible, a:focus-visible {
+    outline: 3px solid var(--cite);
+    outline-offset: 2px;
+  }
+
+  .status {
+    min-height: 1.6rem;
+    margin: 0.9rem 0 1.5rem;
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+  .status .clock { font-family: var(--mono); color: var(--ink); }
+
+  .result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 21rem;
+    gap: 2.5rem;
+    align-items: start;
+  }
+  .result[hidden] { display: none; }
+  .answer { max-width: 70ch; white-space: pre-wrap; }
+  .answer.writing::after {
+    content: "";
+    display: inline-block;
+    width: 0.55em;
+    height: 1.05em;
+    margin-left: 1px;
+    vertical-align: text-bottom;
+    background: var(--cite);
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  .answer pre {
+    white-space: pre;
+    overflow-x: auto;
+    background: var(--ink);
+    color: #e6ecf1;
+    padding: 0.9rem 1rem;
+    border-radius: 3px;
+    font: 0.9rem/1.5 var(--mono);
+  }
+  .answer code { font: 0.92em var(--mono); }
+  .answer code:not(pre code) { background: #dde3e8; padding: 0.05em 0.3em; border-radius: 2px; }
+  .cite {
+    color: var(--cite);
+    font-weight: 600;
+    text-decoration: none;
+    font-size: 0.85em;
+    vertical-align: 0.1em;
+  }
+  .cite:hover { text-decoration: underline; }
+  .cite.unknown { color: var(--warn); }
+
+  .warning {
+    margin: 1.25rem 0 0;
+    padding: 0.7rem 0.9rem;
+    background: var(--warn-bg);
+    border-left: 3px solid var(--warn);
+    color: #5c3b00;
+    max-width: 70ch;
+    font-size: 0.95rem;
+  }
+
+  aside h2 { font-size: 0.95rem; font-weight: 600; margin: 0 0 0.6rem; }
+  aside ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+  aside li {
+    display: grid;
+    grid-template-columns: 2rem 1fr;
+    padding: 0.65rem 0.5rem 0.65rem 0;
+    border-bottom: 1px solid var(--rule);
+    transition: background-color 120ms;
+  }
+  aside li.lit { background: #dfe8f3; }
+  aside .n { font: 600 0.9rem var(--mono); color: var(--cite); padding-left: 0.4rem; }
+  aside a { color: var(--ink); text-decoration-color: var(--rule); text-underline-offset: 3px; }
+  aside a:hover { text-decoration-color: var(--cite); }
+  aside .none { color: var(--muted); font-size: 0.95rem; padding-top: 0.6rem; }
+
+  @media (max-width: 52rem) {
+    .result { grid-template-columns: 1fr; gap: 1.75rem; }
+    form { flex-direction: column; align-items: stretch; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .answer.writing::after { animation: none; }
+    aside li { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>SlurmSage</h1>
+    <p>Ask about submitting and managing jobs with SLURM. Answers come only from the official documentation and cite it.</p>
+  </header>
+
+  <form id="ask">
+    <textarea id="question" name="question" rows="1" required aria-label="Question"
+      placeholder="How do I request more memory for my job?"></textarea>
+    <button type="submit" id="send">Ask</button>
+  </form>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+
+  <section class="result" id="result" hidden>
+    <div>
+      <div class="answer" id="answer"></div>
+      <p class="warning" id="warning" hidden></p>
+    </div>
+    <aside>
+      <h2>Sources</h2>
+      <ol id="sources"></ol>
+    </aside>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const form = $("ask"), question = $("question"), send = $("send");
+const statusLine = $("status"), result = $("result"), answerBox = $("answer");
+const warning = $("warning"), sourceList = $("sources");
+let timer = null;
+
+question.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+});
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = question.value.trim();
+  if (!text) return;
+  start();
+  let written = "";
+  try {
+    const response = await fetch("/ask/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: text }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(typeof body.detail === "string" ? body.detail : `The server answered ${response.status}.`);
+    }
+    for await (const [event, data] of readEvents(response.body)) {
+      if (event === "token") {
+        if (!written) setStatus("Writing the answer…");
+        written += data.text;
+        answerBox.innerHTML = render(written);
+      } else if (event === "answer") {
+        finish(data);
+      } else if (event === "error") {
+        throw new Error(data.detail);
+      }
+    }
+  } catch (err) {
+    stop();
+    answerBox.classList.remove("writing");
+    setStatus("");
+    showWarning(`Could not answer: ${err.message}`);
+    result.hidden = false;
+  }
+});
+
+function start() {
+  send.disabled = true;
+  result.hidden = true;
+  answerBox.textContent = "";
+  answerBox.classList.add("writing");
+  warning.hidden = true;
+  sourceList.innerHTML = "";
+  const began = Date.now();
+  const tick = () => {
+    const s = Math.floor((Date.now() - began) / 1000);
+    const clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (!answerBox.textContent) {
+      statusLine.innerHTML = `Reading the documentation <span class="clock">${clock}</span>. ` +
+        "On a CPU the model needs a few minutes before it writes the first word.";
+    }
+  };
+  tick();
+  timer = setInterval(tick, 1000);
+  result.hidden = false;
+}
+
+function stop() {
+  clearInterval(timer);
+  send.disabled = false;
+}
+
+function setStatus(text) { statusLine.textContent = text; }
+
+function finish(data) {
+  stop();
+  answerBox.classList.remove("writing");
+  const known = new Set(data.sources.map((s) => s.number));
+  answerBox.innerHTML = render(data.answer, known);
+  setStatus("");
+  for (const s of data.sources) {
+    const li = document.createElement("li");
+    li.id = `source-${s.number}`;
+    li.innerHTML = `<span class="n">${s.number}</span><a href="${escapeAttr(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.location)}</a>`;
+    sourceList.append(li);
+  }
+  if (!data.sources.length) {
+    sourceList.innerHTML = `<li class="none">No sources cited.</li>`;
+  }
+  if (data.found && !data.grounded) {
+    showWarning("This answer cites no sources, so it may come from the model's memory rather than the documentation. Check it before relying on it.");
+  }
+  if (data.invalid_citations.length) {
+    const refs = data.invalid_citations.map((n) => `[${n}]`).join(" ");
+    showWarning(`The answer cites sources that do not exist: ${refs}. Treat those statements with care.`);
+  }
+  linkCitations();
+}
+
+function showWarning(text) {
+  warning.textContent = warning.hidden ? text : `${warning.textContent} ${text}`;
+  warning.hidden = false;
+}
+
+function linkCitations() {
+  for (const a of answerBox.querySelectorAll("a.cite")) {
+    const target = document.getElementById(`source-${a.dataset.n}`);
+    if (!target) continue;
+    const on = () => target.classList.add("lit"), off = () => target.classList.remove("lit");
+    a.addEventListener("mouseenter", on); a.addEventListener("mouseleave", off);
+    a.addEventListener("focus", on); a.addEventListener("blur", off);
+  }
+}
+
+// Minimal, safe Markdown: escape everything, then add code blocks, inline code
+// and citation links. Citations are only linked once the final answer says
+// which numbers are real (`known`).
+function render(text, known = null) {
+  // Blank lines around a code block would show as extra space under pre-wrap.
+  const parts = escapeHtml(text).split(/\n*```[\w-]*\n?/);
+  return parts.map((part, i) => {
+    if (i % 2 === 1) return `<pre><code>${part.replace(/\n$/, "")}</code></pre>`;
+    return (i > 0 ? part.replace(/^\n+/, "") : part)
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+      .replace(/\[(\d+)\]/g, (m, n) => {
+        if (!known) return m;
+        const cls = known.has(Number(n)) ? "cite" : "cite unknown";
+        return `<a class="${cls}" data-n="${n}" href="#source-${n}">[${n}]</a>`;
+      });
+  }).join("");
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function escapeAttr(s) { return escapeHtml(s); }
+
+// EventSource cannot POST, so read the Server-Sent Events stream by hand.
+async function* readEvents(body) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let end;
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      let event = "message", data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event: ")) event = line.slice(7);
+        else if (line.startsWith("data: ")) data += line.slice(6);
+      }
+      yield [event, JSON.parse(data)];
+    }
+  }
+}
+</script>
+</body>
+</html>

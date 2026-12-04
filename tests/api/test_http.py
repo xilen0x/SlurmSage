@@ -321,3 +321,14 @@ def test_ask_stream_failure_mid_answer_ends_with_an_error_event(tmp_path) -> Non
         ("token", {"text": "Use "}),
         ("error", {"detail": "Cannot reach Ollama. Run: ollama pull qwen2.5-coder:7b"}),
     ]
+
+
+def test_root_serves_the_web_ui(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "<title>SlurmSage</title>" in response.text
+    assert "/ask/stream" in response.text
