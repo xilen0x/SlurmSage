@@ -1,5 +1,5 @@
-from slurmsage.domain.models import Chunk, ScoredChunk
-from slurmsage.generation.answerer import NOT_FOUND, answer_question
+from slurmsage.domain.models import Answer, Chunk, ScoredChunk
+from slurmsage.generation.answerer import NOT_FOUND, answer_question, stream_answer
 from slurmsage.generation.prompt import SYSTEM_PROMPT, build_prompt
 
 ARRAY = Chunk(
@@ -146,3 +146,35 @@ def test_retrieves_k_chunks() -> None:
     answer = answer_question("q", _retrieve(ARRAY, MEM), llm, k=1)
 
     assert answer.retrieved == (ARRAY,)
+
+
+# --- streaming ---
+
+
+class FakeStreamingLLM(FakeLLM):
+    def stream(self, system: str, user: str):
+        self.calls.append((system, user))
+        words = self.reply.split(" ")
+        yield from (w if i == len(words) - 1 else w + " " for i, w in enumerate(words))
+
+
+def test_stream_yields_the_pieces_then_the_same_answer_as_answer_question() -> None:
+    reply = "Use --array [1] and also [9]."
+    retrieve = _retrieve(ARRAY, MEM)
+
+    events = list(stream_answer("many jobs?", retrieve, FakeStreamingLLM(reply)))
+
+    *pieces, final = events
+    assert "".join(pieces) == reply
+    assert final == answer_question("many jobs?", retrieve, FakeStreamingLLM(reply))
+    assert final.cited == (ARRAY,)
+    assert final.invalid_citations == (9,)
+
+
+def test_stream_without_retrieved_context_yields_only_not_found() -> None:
+    llm = FakeStreamingLLM("should not be called")
+
+    events = list(stream_answer("anything?", _retrieve(), llm))
+
+    assert events == [Answer(text=NOT_FOUND, found=False, cited=(), retrieved=())]
+    assert llm.calls == []

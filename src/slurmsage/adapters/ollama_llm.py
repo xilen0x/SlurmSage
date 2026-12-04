@@ -1,4 +1,7 @@
-"""`LLM` adapter backed by a local Ollama server (`POST /api/chat`)."""
+"""`StreamingLLM` adapter backed by a local Ollama server (`POST /api/chat`)."""
+
+import json
+from collections.abc import Iterator
 
 import httpx
 
@@ -34,18 +37,41 @@ class OllamaChat:
         self._options = {"num_ctx": num_ctx, "temperature": temperature}
 
     def complete(self, system: str, user: str) -> str:
-        payload = {
+        try:
+            response = self._client.post("/api/chat", json=self._payload(system, user, False))
+        except httpx.ConnectError as exc:
+            raise OllamaUnavailableError.for_model(self._model) from exc
+        response.raise_for_status()
+        return response.json()["message"]["content"].strip()
+
+    def stream(self, system: str, user: str) -> Iterator[str]:
+        """Yield the reply as Ollama writes it (one JSON object per line).
+
+        Closing the iterator early closes the HTTP response, which makes Ollama
+        stop generating.
+        """
+        payload = self._payload(system, user, True)
+        try:
+            with self._client.stream("POST", "/api/chat", json=payload) as response:
+                response.raise_for_status()
+                for line in response.iter_lines():
+                    if not line:
+                        continue
+                    message = json.loads(line)
+                    if piece := message.get("message", {}).get("content"):
+                        yield piece
+                    if message.get("done"):
+                        return
+        except httpx.ConnectError as exc:
+            raise OllamaUnavailableError.for_model(self._model) from exc
+
+    def _payload(self, system: str, user: str, stream: bool) -> dict:
+        return {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
-            "stream": False,
+            "stream": stream,
             "options": self._options,
         }
-        try:
-            response = self._client.post("/api/chat", json=payload)
-        except httpx.ConnectError as exc:
-            raise OllamaUnavailableError.for_model(self._model) from exc
-        response.raise_for_status()
-        return response.json()["message"]["content"].strip()

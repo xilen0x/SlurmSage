@@ -1,18 +1,20 @@
 """HTTP API (FastAPI) over the same use cases the CLI runs."""
 
 import asyncio
-from collections.abc import Callable
+import json
+from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from importlib.resources import files
 from typing import Annotated, Literal, TypeVar
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from slurmsage.api.composition import SERVICE_ERRORS, Services
 from slurmsage.domain.models import Answer
-from slurmsage.generation.answerer import answer_question
+from slurmsage.generation.answerer import answer_question, stream_answer
 from slurmsage.retrieval.hybrid import MODES, Retriever
 
 T = TypeVar("T")
@@ -46,6 +48,10 @@ class PipelineWorker:
     async def run(self, work: Callable[[Services], T]) -> T:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._executor, work, self._services)
+
+    def submit(self, work: Callable[[Services], object]) -> None:
+        """Queue work without waiting for it (e.g. cleanup after a disconnect)."""
+        self._executor.submit(work, self._services)
 
     def close(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
@@ -110,6 +116,12 @@ def create_app(worker: PipelineWorker) -> FastAPI:
     for error in SERVICE_ERRORS:
         app.add_exception_handler(error, _service_unavailable)
 
+    page = files("slurmsage.api").joinpath("static/index.html").read_text(encoding="utf-8")
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def ui() -> str:
+        return page
+
     @app.get("/health", response_model=Health)
     async def health() -> JSONResponse:
         chunks = await worker.run(lambda s: len(s.store.content_hashes()))
@@ -148,7 +160,43 @@ def create_app(worker: PipelineWorker) -> FastAPI:
 
         return await worker.run(work)
 
+    @app.post(
+        "/ask/stream",
+        response_class=StreamingResponse,
+        responses={200: {"content": {"text/event-stream": {}}}},
+    )
+    async def ask_stream(request: AskRequest) -> StreamingResponse:
+        """Server-Sent Events: `token` events while the model writes, then one
+        `answer` event with the same body as `POST /ask` (or an `error` event)."""
+
+        def start(services: Services):
+            retriever = _retriever(services, request.mode, request.rerank)
+            events = stream_answer(request.question, retriever.retrieve, services.llm, request.k)
+            # Retrieval runs on this first step: its failures still get a plain 503.
+            return events, retriever.label, next(events)
+
+        events, label, first = await worker.run(start)
+
+        async def sse() -> AsyncIterator[str]:
+            event = first
+            try:
+                while not isinstance(event, Answer):
+                    yield _sse("token", {"text": event})
+                    event = await worker.run(lambda _: next(events))
+                yield _sse("answer", _ask_response(event, label).model_dump())
+            except SERVICE_ERRORS as exc:
+                yield _sse("error", {"detail": str(exc)})
+            finally:
+                # Runs on a client disconnect too: closing the stream stops Ollama.
+                worker.submit(lambda _: events.close())
+
+        return StreamingResponse(sse(), media_type="text/event-stream")
+
     return app
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 async def _service_unavailable(_: Request, exc: Exception) -> JSONResponse:

@@ -1,5 +1,6 @@
+import json
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,17 @@ class FakeLLM:
     def complete(self, system: str, user: str) -> str:
         self.threads.add(threading.current_thread().name)
         return self.reply
+
+    def stream(self, system: str, user: str) -> Iterator[str]:
+        self.threads.add(threading.current_thread().name)
+        words = self.reply.split(" ")
+        yield from (w if i == len(words) - 1 else w + " " for i, w in enumerate(words))
+
+
+class FailingStreamLLM(FakeLLM):
+    def stream(self, system: str, user: str) -> Iterator[str]:
+        yield "Use "
+        raise OllamaUnavailableError("Cannot reach Ollama. Run: ollama pull qwen2.5-coder:7b")
 
 
 class KeepOrderReranker:
@@ -250,3 +262,73 @@ def test_pipeline_runs_on_one_dedicated_thread(tmp_path) -> None:
 
     assert len(llm.threads) == 1
     assert llm.threads != {threading.main_thread().name}
+
+
+def _events(body: str) -> list[tuple[str, dict]]:
+    """Parse a Server-Sent Events body into (event, data) pairs."""
+    events = []
+    for block in body.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((fields["event"], json.loads(fields["data"])))
+    return events
+
+
+def test_ask_stream_sends_tokens_then_the_full_answer(tmp_path) -> None:
+    llm = FakeLLM()
+    client, _ = _serve(tmp_path, llm=llm)
+
+    response = client.post("/ask/stream", json={"question": "how do I submit many similar jobs?"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    *tokens, (kind, final) = _events(response.text)
+    assert [k for k, _ in tokens] == ["token", "token", "token", "token"]
+    assert "".join(d["text"] for _, d in tokens) == "Use job arrays [1]."
+    assert kind == "answer"
+    assert (
+        final == client.post("/ask", json={"question": "how do I submit many similar jobs?"}).json()
+    )
+    assert len(llm.threads) == 1
+    assert llm.threads != {threading.main_thread().name}
+
+
+def test_ask_stream_on_empty_index_is_a_plain_503(tmp_path) -> None:
+    client, _ = _serve(tmp_path, ingest=False)
+
+    response = client.post("/ask/stream", json={"question": "x"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "the index is empty. Run first: slurmsage ingest"}
+
+
+def test_ask_stream_retrieval_failure_is_a_plain_503(tmp_path) -> None:
+    _serve(tmp_path)
+    client, _ = _serve(tmp_path, ingest=False, embedder=DownEmbedder())
+
+    response = client.post("/ask/stream", json={"question": "arrays?", "mode": "dense"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Cannot reach Ollama. Run: ollama pull nomic-embed-text"}
+
+
+def test_ask_stream_failure_mid_answer_ends_with_an_error_event(tmp_path) -> None:
+    client, _ = _serve(tmp_path, llm=FailingStreamLLM())
+
+    response = client.post("/ask/stream", json={"question": "arrays?"})
+
+    assert response.status_code == 200
+    assert _events(response.text) == [
+        ("token", {"text": "Use "}),
+        ("error", {"detail": "Cannot reach Ollama. Run: ollama pull qwen2.5-coder:7b"}),
+    ]
+
+
+def test_root_serves_the_web_ui(tmp_path) -> None:
+    client, _ = _serve(tmp_path)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert "<title>SlurmSage</title>" in response.text
+    assert "/ask/stream" in response.text
