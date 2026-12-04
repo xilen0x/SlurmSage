@@ -5,10 +5,11 @@ import json
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from importlib.resources import files
 from typing import Annotated, Literal, TypeVar
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from slurmsage.api.composition import SERVICE_ERRORS, Services
@@ -114,6 +115,12 @@ def create_app(worker: PipelineWorker) -> FastAPI:
 
     for error in SERVICE_ERRORS:
         app.add_exception_handler(error, _service_unavailable)
+
+    page = files("slurmsage.api").joinpath("static/index.html").read_text(encoding="utf-8")
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def ui() -> str:
+        return page
 
     @app.get("/health", response_model=Health)
     async def health() -> JSONResponse:
