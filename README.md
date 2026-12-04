@@ -44,6 +44,10 @@ uv run slurmsage serve                           # web UI and HTTP API on http:/
 the model writes it, each `[n]` links to its source, and a warning appears when an
 answer cites no sources or cites ones that do not exist.
 
+![SlurmSage web UI answering "How can I submit many similar jobs at once?" with a cited source](docs/images/web-ui.png)
+
+*A real answer from `qwen2.5-coder:7b` with hybrid retrieval and reranking; each `[n]` links to the cited section of the SLURM documentation.*
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | `{"ready": true, "chunks": N}`; 503 while the index is empty |
