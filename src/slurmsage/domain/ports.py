@@ -1,6 +1,6 @@
 """Ports: interfaces the core depends on. Adapters implement them."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Protocol, runtime_checkable
 
 from slurmsage.domain.models import Chunk, ScoredChunk
@@ -26,6 +26,17 @@ class LLM(Protocol):
     """Generates text from a system instruction and a user message."""
 
     def complete(self, system: str, user: str) -> str: ...
+
+
+@runtime_checkable
+class StreamingLLM(LLM, Protocol):
+    """An LLM that can also hand over its reply piece by piece as it writes it.
+
+    On a CPU a full answer can take minutes; streaming lets a user start reading
+    after seconds.
+    """
+
+    def stream(self, system: str, user: str) -> Iterator[str]: ...
 
 
 @runtime_checkable
