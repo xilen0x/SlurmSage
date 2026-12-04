@@ -3,6 +3,8 @@
 RAG and agentic assistant for HPC users. SlurmSage answers questions about SLURM,
 job submission, and cluster usage, grounded in public documentation and citing its sources.
 
+New to HPC or SLURM? Start with the [SLURM primer](docs/slurm-primer.md).
+
 > Status: early development.
 
 ## Architecture
@@ -41,6 +43,10 @@ uv run slurmsage serve                           # web UI and HTTP API on http:/
 <http://127.0.0.1:8000> to ask questions in the browser: the answer streams in as
 the model writes it, each `[n]` links to its source, and a warning appears when an
 answer cites no sources or cites ones that do not exist.
+
+![SlurmSage web UI answering "How can I submit many similar jobs at once?" with a cited source](docs/images/web-ui.png)
+
+*A real answer from `qwen2.5-coder:7b` with hybrid retrieval and reranking; each `[n]` links to the cited section of the SLURM documentation.*
 
 | Endpoint | Purpose |
 |---|---|
