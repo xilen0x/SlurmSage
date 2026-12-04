@@ -13,7 +13,7 @@ from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import OllamaChat
 from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
-from slurmsage.domain.ports import LLM, ChunkStore, Embedder, Reranker
+from slurmsage.domain.ports import ChunkStore, Embedder, Reranker, StreamingLLM
 from slurmsage.ingestion.pipeline import Fetch
 
 
@@ -28,7 +28,7 @@ class Services:
     fetch: Fetch
     embedder: Embedder
     store: ChunkStore
-    llm: LLM
+    llm: StreamingLLM
     reranker: Reranker
 
 

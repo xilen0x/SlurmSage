@@ -5,7 +5,7 @@ import pytest
 
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import OllamaChat
-from slurmsage.domain.ports import LLM
+from slurmsage.domain.ports import LLM, StreamingLLM
 
 
 def _chat(handler, **kwargs) -> OllamaChat:
@@ -65,3 +65,41 @@ def test_unreachable_server_explains_how_to_fix_it() -> None:
 
     with pytest.raises(OllamaUnavailableError, match="ollama pull qwen2.5-coder:7b"):
         _chat(handler).complete("s", "u")
+
+
+def _ndjson(*pieces: str):
+    lines = [{"message": {"role": "assistant", "content": p}, "done": False} for p in pieces]
+    lines.append({"message": {"role": "assistant", "content": ""}, "done": True})
+    body = "\n".join(json.dumps(line) for line in lines) + "\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body.encode())
+
+    return handler
+
+
+def test_is_a_streaming_llm() -> None:
+    assert isinstance(_chat(_reply("hi")), StreamingLLM)
+
+
+def test_stream_yields_the_pieces_as_the_model_writes_them() -> None:
+    sent: list[dict] = []
+    reply = _ndjson("Use ", "--mem ", "[1].")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return reply(request)
+
+    pieces = list(_chat(handler, model="m", num_ctx=8192).stream("sys", "usr"))
+
+    assert pieces == ["Use ", "--mem ", "[1]."]
+    assert sent[0]["stream"] is True
+    assert sent[0]["options"]["num_ctx"] == 8192
+
+
+def test_stream_reports_ollama_down_clearly() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(OllamaUnavailableError):
+        list(_chat(handler, model="m").stream("sys", "usr"))
