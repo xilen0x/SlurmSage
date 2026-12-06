@@ -83,7 +83,7 @@ input), and the model chooses among three tools through Ollama's native tool cal
 | Tool | What it does |
 |---|---|
 | `explain_job` | Reads `squeue` / `scontrol show job` output and explains each job's state and, when pending, its reason (e.g. `Priority`, `Resources`, `QOSMaxJobsPerUserLimit`), in SLURM's own words from the [squeue reason codes](https://slurm.schedmd.com/squeue.html#SECTION_JOB-REASON-CODES), with the source URL |
-| `check_job_script` | Checks `#SBATCH` lines against the [sbatch man page](https://slurm.schedmd.com/sbatch.html): unknown options (with a suggestion), `--time`, `--mem` and `--gres` values in an undocumented format, and directives after the first command, which sbatch ignores |
+| `check_job_script` | Checks `#SBATCH` lines against the [sbatch man page](https://slurm.schedmd.com/sbatch.html): unknown options (with a suggestion), `--time`, `--mem` and `--gres` values in an undocumented format, and directives after the first command, which sbatch ignores (it then also returns the script with those lines moved up, the rest unchanged) |
 | `search_docs` | The RAG retrieval above, returning three short excerpts with URLs |
 
 The tools are plain Python, with no model inside: they give the same output for the
@@ -257,11 +257,11 @@ uv run ruff check .
   `check_job_script` checks syntax, not whether a partition, account or GPU type
   exists on your cluster. It is not in the web UI yet.
 - **The model's wording is not checked.** The tools are exact, but the 7B model
-  may get details wrong when it rewrites their output. In testing, the prompt asks
-  it to move a misplaced `#SBATCH --nodes` line above the first command; it kept
-  the line but left it where sbatch ignores it, and its explanation said it had
-  removed it. A 7B model does not always follow instructions. The `steps` returned by `POST /agent` show the exact tool
-  output.
+  may get details wrong when it rewrites their output: in testing it moved the
+  misplaced directives correctly but left an invalid `--time=2h` unfixed, even
+  though the check reported it. In 2 of 3 runs it returned the check's output
+  verbatim instead of an answer; the agent detects that and shows it under a
+  note saying so. The `steps` returned by `POST /agent` show the exact tool output.
 - **One request at a time.** The server answers requests in order on a single
   worker thread; it is meant for local, single-user use.
 

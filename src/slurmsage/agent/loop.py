@@ -31,7 +31,8 @@ Base your answer on the tool outputs, keep it short, and include the source URLs
 If the tools do not answer the question, say so instead of guessing.
 Never mention the tools or their names to the user: they cannot run them.
 When you fix a job script, keep every #SBATCH directive: move a misplaced one above \
-the first command instead of deleting it."""
+the first command instead of deleting it. If the check returns the script with the \
+directives moved, start from that script and only fix the values it reports."""
 
 
 @dataclass(frozen=True)
@@ -84,7 +85,7 @@ def run_agent(
         offered = specs if turn < max_steps else []
         reply = _with_text_tool_call(llm.chat(messages, offered), {s.name for s in offered})
         if not reply.tool_calls:
-            return AgentResult(text=reply.content, steps=tuple(steps))
+            return AgentResult(text=_unless_echo(reply.content, steps), steps=tuple(steps))
         messages.append(ChatMessage("assistant", reply.content, tool_calls=reply.tool_calls))
         for call in reply.tool_calls:
             output = _run(by_name, call.name, call.arguments)
@@ -119,6 +120,23 @@ def _with_text_tool_call(reply: ChatReply, tool_names: set[str]) -> ChatReply:
     arguments = data.get("arguments")
     call = ToolCall(data["name"], arguments if isinstance(arguments, dict) else {})
     return ChatReply(content="", tool_calls=(call,))
+
+
+ECHO_NOTE = "The model did not write an answer. What the checks found:"
+_TOOL_RESPONSE_TAGS = re.compile(r"</?tool_response>")
+
+
+def _unless_echo(text: str, steps: list[ToolRun]) -> str:
+    """Replace an "answer" that only repeats a tool output with a clear note.
+
+    Seen with qwen2.5-coder:7b: after a long tool output it returns that output
+    verbatim, wrapped in the <tool_response> tags of its chat template. The
+    content is right (it comes from the tool) but it is not an answer.
+    """
+    bare = _TOOL_RESPONSE_TAGS.sub("", text).strip()
+    if any(bare == step.output.strip() for step in steps):
+        return f"{ECHO_NOTE}\n\n{bare}"
+    return text
 
 
 def _run(by_name: dict[str, Tool], name: str, arguments: dict) -> str:
