@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Protocol, runtime_checkable
 
-from slurmsage.domain.models import Chunk, ScoredChunk
+from slurmsage.domain.models import ChatMessage, ChatReply, Chunk, ScoredChunk, ToolSpec
 
 Vector = list[float]
 
@@ -37,6 +37,17 @@ class StreamingLLM(LLM, Protocol):
     """
 
     def stream(self, system: str, user: str) -> Iterator[str]: ...
+
+
+@runtime_checkable
+class ToolCallingLLM(Protocol):
+    """An LLM that can ask to run tools before giving its final answer.
+
+    Each call is one model turn over the whole conversation so far: the reply
+    either requests tool calls or carries the final text.
+    """
+
+    def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply: ...
 
 
 @runtime_checkable

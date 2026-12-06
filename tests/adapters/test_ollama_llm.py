@@ -5,7 +5,8 @@ import pytest
 
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import OllamaChat
-from slurmsage.domain.ports import LLM, StreamingLLM
+from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
+from slurmsage.domain.ports import LLM, StreamingLLM, ToolCallingLLM
 
 
 def _chat(handler, **kwargs) -> OllamaChat:
@@ -103,3 +104,103 @@ def test_stream_reports_ollama_down_clearly() -> None:
 
     with pytest.raises(OllamaUnavailableError):
         list(_chat(handler, model="m").stream("sys", "usr"))
+
+
+# --- tool calling ---
+
+CHECK = ToolSpec(
+    name="check_job_script",
+    description="Check an sbatch script.",
+    parameters={"type": "object", "properties": {"script": {"type": "string"}}},
+)
+
+
+def test_is_a_tool_calling_llm() -> None:
+    assert isinstance(_chat(_reply("hi")), ToolCallingLLM)
+
+
+def test_chat_sends_history_and_tools_and_returns_tool_calls() -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        call = {"function": {"name": "check_job_script", "arguments": {"script": "#SBATCH -N 1"}}}
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": "", "tool_calls": [call]}}
+        )
+
+    history = [
+        ChatMessage("system", "sys"),
+        ChatMessage("user", "check this"),
+        ChatMessage("assistant", "", tool_calls=(ToolCall("explain_job", {"text": "x"}),)),
+        ChatMessage("tool", "No job found.", tool_name="explain_job"),
+    ]
+    reply = _chat(handler, model="m", num_ctx=4096, temperature=0.0).chat(history, [CHECK])
+
+    assert reply == ChatReply(
+        content="", tool_calls=(ToolCall("check_job_script", {"script": "#SBATCH -N 1"}),)
+    )
+    assert sent == [
+        {
+            "model": "m",
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "check this"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"function": {"name": "explain_job", "arguments": {"text": "x"}}}
+                    ],
+                },
+                {"role": "tool", "content": "No job found.", "tool_name": "explain_job"},
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "check_job_script",
+                        "description": "Check an sbatch script.",
+                        "parameters": CHECK.parameters,
+                    },
+                }
+            ],
+            "stream": False,
+            "options": {"num_ctx": 4096, "temperature": 0.0},
+        }
+    ]
+
+
+def test_chat_returns_plain_content_when_no_tool_is_called() -> None:
+    reply = _chat(_reply("  Final answer.  ")).chat([ChatMessage("user", "hi")], [CHECK])
+
+    assert reply == ChatReply(content="Final answer.", tool_calls=())
+
+
+def test_chat_accepts_arguments_encoded_as_a_json_string() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        call = {"function": {"name": "explain_job", "arguments": '{"text": "JobId=1"}'}}
+        return httpx.Response(200, json={"message": {"content": "", "tool_calls": [call]}})
+
+    reply = _chat(handler).chat([ChatMessage("user", "hi")], [CHECK])
+
+    assert reply.tool_calls == (ToolCall("explain_job", {"text": "JobId=1"}),)
+
+
+def test_chat_reports_ollama_down() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(OllamaUnavailableError):
+        _chat(handler).chat([ChatMessage("user", "hi")], [CHECK])
+
+
+def test_chat_turns_unparseable_arguments_into_no_arguments() -> None:
+    # The agent then reports the missing argument instead of crashing.
+    def handler(request: httpx.Request) -> httpx.Response:
+        call = {"function": {"name": "explain_job", "arguments": '{"text": '}}
+        return httpx.Response(200, json={"message": {"content": "", "tool_calls": [call]}})
+
+    reply = _chat(handler).chat([ChatMessage("user", "hi")], [CHECK])
+
+    assert reply.tool_calls == (ToolCall("explain_job", {}),)
