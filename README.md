@@ -5,7 +5,7 @@ job submission, and cluster usage, grounded in public documentation and citing i
 
 New to HPC or SLURM? Start with the [SLURM primer](docs/slurm-primer.md).
 
-> Status: early development.
+> Status: the RAG assistant works end to end (CLI, HTTP API and web UI). The agentic part is not built yet; see [Roadmap](#roadmap).
 
 ## Architecture
 
@@ -201,6 +201,32 @@ cp .env.example .env
 uv run pytest
 uv run ruff check .
 ```
+
+## Limitations
+
+- **English only.** The embedding model (`nomic-embed-text`) and the reranker are
+  English models, and so is the documentation. A question in another language
+  retrieves unrelated chunks, and SlurmSage correctly answers that it could not
+  find the information.
+- **Slow on a CPU.** With `qwen2.5-coder:7b`, the first word of an answer takes
+  about 2–3 minutes and the full answer about 4: most of it is the model reading
+  the retrieved context. A GPU, or a smaller context budget, would cut this.
+- **Generic SLURM only.** Questions about a specific cluster (partition names,
+  quotas, installed software) are refused, because that information is not in the
+  public SLURM documentation.
+- **One request at a time.** The server answers requests in order on a single
+  worker thread; it is meant for local, single-user use.
+
+## Roadmap
+
+- [x] Ingestion: download, chunk and index the SLURM documentation
+- [x] Retrieval: dense, keyword and hybrid search, with cross-encoder reranking
+- [x] Generation: grounded answers with citations, and retrieval and answer evals
+- [x] HTTP API, streaming and web UI
+- [ ] Agentic assistant: tools that act on a cluster for the user (e.g. explain
+      why a job is pending, draft a job script)
+- [ ] Questions in Spanish and other languages
+- [ ] Lower latency on CPU
 
 ## Data sources
 
