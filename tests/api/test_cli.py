@@ -408,6 +408,7 @@ def test_agent_runs_a_tool_and_prints_the_answer_and_tools_used(tmp_path, embedd
     assert code == 0
     out = capsys.readouterr().out
     assert "Answer based on: Line 2: invalid --time '2h'" in out
+    assert "Sources:\n  https://slurm.schedmd.com/sbatch.html#OPT_time\n" in out
     assert out.rstrip().endswith("Tools used: check_job_script")
 
 

@@ -116,7 +116,10 @@ def _check_directive(directive: str) -> list[str]:
             value = tokens[i]
             i += 1
         if name is None:
-            issues.append(f"unknown option {token.split('=', 1)[0]}{_suggest(token)}")
+            issues.append(
+                f"unknown option {token.split('=', 1)[0]}{_suggest(token)}. "
+                f"{SBATCH_URL}#SECTION_OPTIONS"
+            )
             continue
         if value is not None and (problem := _check_value(name, value)):
             issues.append(problem)

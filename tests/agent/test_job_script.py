@@ -28,6 +28,7 @@ def test_unknown_long_option_is_reported_with_a_suggestion() -> None:
     out = check_job_script(_script("--memory=4G"))
 
     assert "Line 2: unknown option --memory (did you mean --mem?)" in out
+    assert "https://slurm.schedmd.com/sbatch.html#SECTION_OPTIONS" in out
 
 
 def test_unknown_short_option_is_reported() -> None:

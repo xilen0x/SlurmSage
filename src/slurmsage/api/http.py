@@ -111,6 +111,7 @@ class AgentStep(BaseModel):
 
 class AgentResponse(BaseModel):
     answer: str
+    sources: list[str]
     steps: list[AgentStep]
 
 
@@ -224,7 +225,7 @@ def create_app(worker: PipelineWorker) -> FastAPI:
             steps = [
                 AgentStep(tool=s.name, arguments=s.arguments, output=s.output) for s in result.steps
             ]
-            return AgentResponse(answer=result.text, steps=steps)
+            return AgentResponse(answer=result.text, sources=list(result.sources), steps=steps)
 
         return await worker.run(work)
 
