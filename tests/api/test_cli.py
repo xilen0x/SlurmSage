@@ -1,3 +1,4 @@
+import io
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from slurmsage.adapters.ollama_embedder import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
 from slurmsage.adapters.sqlite_store import SqliteVecStore
 from slurmsage.api.cli import Services, Settings, main
+from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
 from slurmsage.domain.ports import Reranker, Vector
 
 URLS = ["https://slurm.schedmd.com/job_array.html", "https://slurm.schedmd.com/sbatch.html"]
@@ -378,3 +380,65 @@ def test_missing_command_shows_usage(tmp_path, embedder, capsys) -> None:
 
     assert exc.value.code == 2
     assert "usage:" in capsys.readouterr().err
+
+
+# --- agent ---
+
+
+class ToolLLM(FakeLLM):
+    """Calls one tool on its first turn, then answers with that tool's output."""
+
+    def __init__(self, tool: str, arguments: dict) -> None:
+        super().__init__()
+        self.call = ToolCall(tool, arguments)
+        self.seen: list[list[ChatMessage]] = []
+
+    def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply:
+        self.seen.append(list(messages))
+        if len(self.seen) == 1:
+            return ChatReply("", tool_calls=(self.call,))
+        return ChatReply(f"Answer based on: {messages[-1].content}")
+
+
+def test_agent_runs_a_tool_and_prints_the_answer_and_tools_used(tmp_path, embedder, capsys) -> None:
+    llm = ToolLLM("check_job_script", {"script": "#!/bin/bash\n#SBATCH --time=2h\n"})
+
+    code = _run(["agent", "is my script ok?"], tmp_path, embedder, llm=llm)
+
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Answer based on: Line 2: invalid --time '2h'" in out
+    assert out.rstrip().endswith("Tools used: check_job_script")
+
+
+def test_agent_appends_the_input_file_to_the_request(tmp_path, embedder, capsys) -> None:
+    pasted = tmp_path / "squeue.txt"
+    pasted.write_text("JobId=9 JobState=PENDING Reason=Priority\n")
+    llm = ToolLLM("explain_job", {"text": "JobId=9 JobState=PENDING Reason=Priority"})
+
+    _run(["agent", "why is it pending?", "--input", str(pasted)], tmp_path, embedder, llm=llm)
+
+    user = llm.seen[0][1]
+    assert user.content == "why is it pending?\n\nJobId=9 JobState=PENDING Reason=Priority"
+
+
+def test_agent_reads_the_input_from_stdin_with_a_dash(
+    tmp_path, embedder, capsys, monkeypatch
+) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("#SBATCH -N 1\n"))
+    llm = ToolLLM("check_job_script", {"script": "#SBATCH -N 1"})
+
+    _run(["agent", "check it", "--input", "-"], tmp_path, embedder, llm=llm)
+
+    assert llm.seen[0][1].content == "check it\n\n#SBATCH -N 1"
+
+
+def test_agent_without_tool_calls_prints_no_tools_line(tmp_path, embedder, capsys) -> None:
+    class DirectLLM(FakeLLM):
+        def chat(self, messages, tools) -> ChatReply:
+            return ChatReply("Use scancel.")
+
+    _run(["agent", "cancel a job?"], tmp_path, embedder, llm=DirectLLM())
+
+    out = capsys.readouterr().out
+    assert out == "Use scancel.\n"

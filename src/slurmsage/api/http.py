@@ -12,6 +12,8 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from slurmsage.agent.loop import run_agent
+from slurmsage.agent.tools import default_tools
 from slurmsage.api.composition import SERVICE_ERRORS, Services
 from slurmsage.domain.models import Answer
 from slurmsage.generation.answerer import answer_question, stream_answer
@@ -95,6 +97,21 @@ class AskResponse(BaseModel):
     sources: list[Source]
     invalid_citations: list[int]
     mode: str
+
+
+class AgentRequest(BaseModel):
+    request: str = Field(min_length=1)
+
+
+class AgentStep(BaseModel):
+    tool: str
+    arguments: dict
+    output: str
+
+
+class AgentResponse(BaseModel):
+    answer: str
+    steps: list[AgentStep]
 
 
 def create_app(worker: PipelineWorker) -> FastAPI:
@@ -191,6 +208,25 @@ def create_app(worker: PipelineWorker) -> FastAPI:
                 worker.submit(lambda _: events.close())
 
         return StreamingResponse(sse(), media_type="text/event-stream")
+
+    @app.post("/agent")
+    async def agent(request: AgentRequest) -> AgentResponse:
+        """Offline agent: the model picks tools (explain_job, check_job_script,
+        search_docs) over the pasted text, then answers. Not streamed."""
+
+        def work(services: Services) -> AgentResponse:
+            # Same retrieval as /ask. An empty index does not block the agent:
+            # only search_docs needs it, and it then finds nothing.
+            retriever = Retriever(
+                services.embedder, services.store, mode="hybrid", reranker=services.reranker
+            )
+            result = run_agent(request.request, services.llm, default_tools(retriever.retrieve))
+            steps = [
+                AgentStep(tool=s.name, arguments=s.arguments, output=s.output) for s in result.steps
+            ]
+            return AgentResponse(answer=result.text, steps=steps)
+
+        return await worker.run(work)
 
     return app
 

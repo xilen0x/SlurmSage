@@ -6,6 +6,7 @@ depends on ports only.
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from slurmsage.adapters.fastembed_reranker import FastembedReranker, RerankerUnavailableError
 from slurmsage.adapters.http_fetcher import CachedHttpFetcher
@@ -13,7 +14,7 @@ from slurmsage.adapters.ollama_embedder import DEFAULT_MODEL, OllamaEmbedder
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.adapters.ollama_llm import OllamaChat
 from slurmsage.adapters.sqlite_store import IncompatibleIndexError, SqliteVecStore
-from slurmsage.domain.ports import ChunkStore, Embedder, Reranker, StreamingLLM
+from slurmsage.domain.ports import ChunkStore, Embedder, Reranker, StreamingLLM, ToolCallingLLM
 from slurmsage.ingestion.pipeline import Fetch
 
 
@@ -23,12 +24,16 @@ class Settings:
     llm_model: str
 
 
+class AssistantLLM(StreamingLLM, ToolCallingLLM, Protocol):
+    """The chat model answers questions (streamed) and drives the agent (tools)."""
+
+
 @dataclass(frozen=True)
 class Services:
     fetch: Fetch
     embedder: Embedder
     store: ChunkStore
-    llm: StreamingLLM
+    llm: AssistantLLM
     reranker: Reranker
 
 
