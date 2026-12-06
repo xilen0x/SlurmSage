@@ -80,3 +80,47 @@ class Answer:
         documentation: it can sound right and still be wrong for this cluster.
         """
         return self.found and bool(self.cited)
+
+
+# --- Tool calling (agent) ---
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """A tool the model may call: its name, what it does, and a JSON Schema
+    for its arguments."""
+
+    name: str
+    description: str
+    parameters: dict
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """The model's request to run a tool with these arguments."""
+
+    name: str
+    arguments: dict
+
+
+@dataclass(frozen=True, slots=True)
+class ChatMessage:
+    """One turn of a tool-calling conversation.
+
+    `role` is "system", "user", "assistant" or "tool". An assistant turn may
+    carry `tool_calls`; a tool turn carries the result in `content` and the
+    tool's name in `tool_name`.
+    """
+
+    role: str
+    content: str
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ChatReply:
+    """The model's turn: either tool calls to run, or a final `content`."""
+
+    content: str
+    tool_calls: tuple[ToolCall, ...] = ()

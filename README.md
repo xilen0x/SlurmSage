@@ -5,7 +5,7 @@ job submission, and cluster usage, grounded in public documentation and citing i
 
 New to HPC or SLURM? Start with the [SLURM primer](docs/slurm-primer.md).
 
-> Status: the RAG assistant works end to end (CLI, HTTP API and web UI). The agentic part is not built yet; see [Roadmap](#roadmap).
+> Status: the RAG assistant works end to end (CLI, HTTP API and web UI). An offline agent explains pasted job output and checks job scripts from the CLI and the API; see [Agent](#agent).
 
 ## Architecture
 
@@ -14,12 +14,15 @@ Two independent flows:
 - **Ingestion (offline):** load docs → clean → chunk → embed → store in a vector index.
 - **Query (online):** question → retrieve chunks → build prompt → LLM → answer with citations.
 
+The agent reuses the query flow as one of its tools (see [Agent](#agent)).
+
 ```
 src/slurmsage/
 ├── domain/       # Core entities (Document, Chunk, Answer); no external dependencies
 ├── ingestion/    # Loaders, chunking, indexing
 ├── retrieval/    # Search over the vector index
 ├── generation/   # Prompting and LLM calls
+├── agent/        # Agent loop and its text-only tools (job states, script checks)
 ├── adapters/     # Swappable vector stores and LLM providers
 └── api/          # CLI, HTTP API (FastAPI) and the static web UI
 evals/            # Reference questions to measure answer quality
@@ -35,6 +38,8 @@ uv run slurmsage eval -k 5                       # measure retrieval quality
 uv run slurmsage eval-answers                    # measure answer quality (slow)
 uv run slurmsage ask "..." --mode dense --no-rerank  # faster, less accurate retrieval
 uv run slurmsage serve                           # web UI and HTTP API on http://127.0.0.1:8000
+squeue -u $USER > jobs.txt && uv run slurmsage agent "Why is my job pending?" --input jobs.txt
+uv run slurmsage agent "Is this script correct?" --input job.sh   # check a job script
 ```
 
 ### Web UI and HTTP API
@@ -54,6 +59,7 @@ answer cites no sources or cites ones that do not exist.
 | `GET /search?q=...&k=5&mode=hybrid&rerank=true` | ranked chunks with location and URL |
 | `POST /ask` | `{"question": "...", "k": 5, "mode": "hybrid", "rerank": true}` → answer, `found`, `grounded`, cited `sources`, `invalid_citations` |
 | `POST /ask/stream` | same request; Server-Sent Events: `token` events, then one `answer` event with the `/ask` body (or an `error` event) |
+| `POST /agent` | `{"request": "..."}` with any pasted output or script inside → `answer` and the tool `steps` (`tool`, `arguments`, `output`); not streamed |
 
 Interactive docs are at `/docs`. Defaults match the CLI (hybrid retrieval with
 reranking, k=5). When Ollama is down, the index is empty or the reranker cannot
@@ -66,6 +72,36 @@ two 7B generations at once, so requests are answered one at a time.
 On a CPU, expect the first word after about 2–3 minutes: the model must read
 the ~16k characters of retrieved context first (prefill), and streaming only
 hides the time spent writing.
+
+### Agent
+
+`slurmsage agent` is an *offline* agent: it never connects to a cluster or runs
+SLURM commands. You paste what you see (`squeue` or `scontrol show job` output, or
+a job script), either in the request or with `--input FILE` (`-` reads standard
+input), and the model chooses among three tools through Ollama's native tool calling:
+
+| Tool | What it does |
+|---|---|
+| `explain_job` | Reads `squeue` / `scontrol show job` output and explains each job's state and, when pending, its reason (e.g. `Priority`, `Resources`, `QOSMaxJobsPerUserLimit`), in SLURM's own words from the [squeue reason codes](https://slurm.schedmd.com/squeue.html#SECTION_JOB-REASON-CODES), with the source URL |
+| `check_job_script` | Checks `#SBATCH` lines against the [sbatch man page](https://slurm.schedmd.com/sbatch.html): unknown options (with a suggestion), `--time`, `--mem` and `--gres` values in an undocumented format, and directives after the first command, which sbatch ignores |
+| `search_docs` | The RAG retrieval above, returning three short excerpts with URLs |
+
+The tools are plain Python, with no model inside: they give the same output for the
+same text and are unit-tested. The model only decides which tool to call and writes the
+answer from its output. To draft a script, the model writes it and then checks it
+with `check_job_script`.
+
+The loop allows at most three model turns; the last one offers no tools, so the
+model has to answer. Tool outputs are kept short because, on a CPU, every
+character fed back to the model costs reading time. `qwen2.5-coder:7b`
+sometimes writes a tool call as JSON text instead of a real call; the loop
+recognizes that and runs the tool anyway.
+
+Measured on a CPU with `qwen2.5-coder:7b`: explaining a pending job
+(`QOSMaxJobsPerUserLimit`) took about 1 minute, and checking a script with four
+planted mistakes (`--time=2h`, `--memory`, `--gres=gpu=2`, a directive after
+`module load`) about 1.5 minutes. The agent found all four and proposed a fixed
+script. Agent prompts are much shorter than `ask` prompts, so they are faster.
 
 ## Evaluation
 
@@ -214,6 +250,14 @@ uv run ruff check .
 - **Generic SLURM only.** Questions about a specific cluster (partition names,
   quotas, installed software) are refused, because that information is not in the
   public SLURM documentation.
+- **The agent cannot see your cluster.** It only knows what you paste, and
+  `check_job_script` checks syntax, not whether a partition, account or GPU type
+  exists on your cluster. It is not in the web UI yet.
+- **The model's wording is not checked.** The tools are exact, but the 7B model
+  may drop details when it rewrites their output: in testing it left out the source
+  URLs, and while fixing a script it deleted a misplaced `#SBATCH --nodes` line
+  instead of moving it up. The `steps` returned by `POST /agent` show the exact
+  tool output.
 - **One request at a time.** The server answers requests in order on a single
   worker thread; it is meant for local, single-user use.
 
@@ -223,8 +267,8 @@ uv run ruff check .
 - [x] Retrieval: dense, keyword and hybrid search, with cross-encoder reranking
 - [x] Generation: grounded answers with citations, and retrieval and answer evals
 - [x] HTTP API, streaming and web UI
-- [ ] Agentic assistant: tools that act on a cluster for the user (e.g. explain
-      why a job is pending, draft a job script)
+- [x] Offline agent: explain pasted job output, check and draft job scripts (CLI and API)
+- [ ] Agent in the web UI, and an evaluation set for its tool choices
 - [ ] Questions in Spanish and other languages
 - [ ] Lower latency on CPU
 

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from slurmsage.adapters.fastembed_reranker import DEFAULT_RERANK_MODEL
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
+from slurmsage.agent.loop import run_agent
+from slurmsage.agent.tools import default_tools
 from slurmsage.api.composition import SERVICE_ERRORS, Services, Settings, default_services
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
@@ -57,6 +59,8 @@ def main(
             return _eval_answers(services, retriever, settings, args.cases, args.k)
         if args.command == "ask":
             return _ask(services, retriever, args.question, args.k)
+        if args.command == "agent":
+            return _agent(services, retriever, args.request, args.input)
         return _search(services, retriever, args.query, args.k)
     except SERVICE_ERRORS as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -111,6 +115,18 @@ def _parser() -> argparse.ArgumentParser:
     )
     answers.add_argument("-k", type=int, default=5, help="chunks given to the model (default: 5)")
     _add_mode_option(answers)
+    agent = commands.add_parser(
+        "agent",
+        help="explain pasted squeue/scontrol output, check or draft job scripts (offline agent)",
+    )
+    agent.add_argument("request", help="what you want, e.g. 'why is my job pending?'")
+    agent.add_argument(
+        "--input",
+        metavar="FILE",
+        help="file whose text is added to the request, e.g. saved squeue output or a job "
+        "script; - reads standard input",
+    )
+    _add_mode_option(agent)
     serve = commands.add_parser("serve", help="start the HTTP API and web UI")
     serve.add_argument("--host", default="127.0.0.1", help="address to bind (default: 127.0.0.1)")
     serve.add_argument("--port", type=int, default=8000, help="port to listen on (default: 8000)")
@@ -204,6 +220,21 @@ def _ask(services: Services, retriever: Retriever, question: str, k: int) -> int
     if answer.invalid_citations:
         refs = " ".join(f"[{n}]" for n in answer.invalid_citations)
         print(f"warning: the answer cites sources that do not exist: {refs}", file=sys.stderr)
+    return 0
+
+
+def _agent(services: Services, retriever: Retriever, request: str, input_path: str | None) -> int:
+    if input_path:
+        try:
+            pasted = sys.stdin.read() if input_path == "-" else Path(input_path).read_text()
+        except OSError as exc:
+            print(f"error: cannot read {input_path}: {exc.strerror}", file=sys.stderr)
+            return 1
+        request = f"{request}\n\n{pasted.strip()}"
+    result = run_agent(request, services.llm, default_tools(retriever.retrieve))
+    print(result.text)
+    if result.steps:
+        print(f"\nTools used: {', '.join(step.name for step in result.steps)}")
     return 0
 
 

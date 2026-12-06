@@ -1,12 +1,13 @@
 """`StreamingLLM` adapter backed by a local Ollama server (`POST /api/chat`)."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 import httpx
 
 from slurmsage.adapters.ollama_embedder import DEFAULT_BASE_URL
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
+from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
 
 # 7B over 3B: on evals/answers.jsonl it cites sources in 50% of answers vs 14%
 # (see README). The 3B model often answers from memory, uncited.
@@ -65,6 +66,36 @@ class OllamaChat:
         except httpx.ConnectError as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
 
+    def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply:
+        """One model turn with tools available (Ollama native tool calling)."""
+        payload = {
+            "model": self._model,
+            "messages": [_to_ollama(m) for m in messages],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    },
+                }
+                for t in tools
+            ],
+            "stream": False,
+            "options": self._options,
+        }
+        try:
+            response = self._client.post("/api/chat", json=payload)
+        except httpx.ConnectError as exc:
+            raise OllamaUnavailableError.for_model(self._model) from exc
+        response.raise_for_status()
+        message = response.json()["message"]
+        return ChatReply(
+            content=(message.get("content") or "").strip(),
+            tool_calls=tuple(_from_ollama(c) for c in message.get("tool_calls") or ()),
+        )
+
     def _payload(self, system: str, user: str, stream: bool) -> dict:
         return {
             "model": self._model,
@@ -75,3 +106,26 @@ class OllamaChat:
             "stream": stream,
             "options": self._options,
         }
+
+
+def _to_ollama(message: ChatMessage) -> dict:
+    out: dict = {"role": message.role, "content": message.content}
+    if message.tool_calls:
+        out["tool_calls"] = [
+            {"function": {"name": c.name, "arguments": c.arguments}} for c in message.tool_calls
+        ]
+    if message.tool_name:
+        out["tool_name"] = message.tool_name
+    return out
+
+
+def _from_ollama(call: dict) -> ToolCall:
+    function = call["function"]
+    arguments = function.get("arguments") or {}
+    # Ollama sends an object; some models put a JSON string there instead.
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            arguments = {}
+    return ToolCall(name=function["name"], arguments=arguments)

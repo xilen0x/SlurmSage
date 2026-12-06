@@ -11,6 +11,7 @@ from slurmsage.adapters.fastembed_reranker import RerankerUnavailableError
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.adapters.sqlite_store import SqliteVecStore
 from slurmsage.api.cli import Services, Settings, main
+from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
 from slurmsage.domain.ports import LLM, Reranker, Vector
 
 URLS = ["https://slurm.schedmd.com/job_array.html", "https://slurm.schedmd.com/sbatch.html"]
@@ -332,3 +333,58 @@ def test_root_serves_the_web_ui(tmp_path) -> None:
     assert response.headers["content-type"].startswith("text/html")
     assert "<title>SlurmSage</title>" in response.text
     assert "/ask/stream" in response.text
+
+
+# --- agent ---
+
+
+class ToolLLM(FakeLLM):
+    """Calls explain_job on its first turn, then answers with its output."""
+
+    def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply:
+        self.threads.add(threading.current_thread().name)
+        if messages[-1].role != "tool":
+            text = "JobId=9 JobState=PENDING Reason=Priority"
+            return ChatReply("", tool_calls=(ToolCall("explain_job", {"text": text}),))
+        return ChatReply(f"Answer based on: {messages[-1].content.splitlines()[0]}")
+
+
+def test_agent_returns_the_answer_and_each_tool_step(tmp_path) -> None:
+    llm = ToolLLM()
+    client, _ = _serve(tmp_path, ingest=False, llm=llm)
+
+    response = client.post("/agent", json={"request": "why is job 9 pending?"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer"].startswith("Answer based on: Job 9: PENDING (PD)")
+    assert "Reason Priority: One or more higher priority jobs exist" in body["answer"]
+    assert body["steps"] == [
+        {
+            "tool": "explain_job",
+            "arguments": {"text": "JobId=9 JobState=PENDING Reason=Priority"},
+            "output": body["steps"][0]["output"],
+        }
+    ]
+    assert body["steps"][0]["output"].startswith("Job 9: PENDING (PD)")
+    assert len(llm.threads) == 1
+    assert llm.threads != {threading.main_thread().name}
+
+
+def test_agent_rejects_an_empty_request(tmp_path) -> None:
+    client, _ = _serve(tmp_path, ingest=False)
+
+    assert client.post("/agent", json={"request": ""}).status_code == 422
+
+
+def test_agent_reports_ollama_down_as_503(tmp_path) -> None:
+    class DownLLM(FakeLLM):
+        def chat(self, messages, tools):
+            raise OllamaUnavailableError("Cannot reach Ollama.")
+
+    client, _ = _serve(tmp_path, ingest=False, llm=DownLLM())
+
+    response = client.post("/agent", json={"request": "hi"})
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Cannot reach Ollama."}
