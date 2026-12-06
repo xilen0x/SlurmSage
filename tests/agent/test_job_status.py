@@ -65,3 +65,19 @@ def test_output_stays_compact() -> None:
     # Tool output is fed back into the model's prompt: on CPU every character
     # costs prefill time.
     assert len(explain_job(SQUEUE)) < 1200
+
+
+# Seen live: the model passed the squeue row without its header line.
+def test_squeue_row_without_header_is_still_recognized() -> None:
+    row = "12346       gpu    train    alice PD       0:00      1 (QOSMaxJobsPerUserLimit)"
+
+    out = explain_job(row)
+
+    assert "Job 12346: PENDING (PD)" in out
+    assert "Reason QOSMaxJobsPerUserLimit:" in out
+
+
+def test_headerless_running_row_shows_its_nodes() -> None:
+    out = explain_job("  777_3  batch  prep  bob  R  1-02:03:04  2  node[01-02]")
+
+    assert "Job 777_3: RUNNING (R) on node[01-02]" in out

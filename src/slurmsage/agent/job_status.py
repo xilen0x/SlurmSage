@@ -169,7 +169,7 @@ def _parse_squeue(text: str) -> list[_Job]:
     lines = [line.split() for line in text.splitlines() if line.strip()]
     header = next((cols for cols in lines if "JOBID" in cols), None)
     if header is None:
-        return []
+        return _parse_squeue_rows(text)
     state_col = next((header.index(c) for c in ("ST", "STATE") if c in header), None)
     if state_col is None:
         return []
@@ -187,6 +187,34 @@ def _parse_squeue(text: str) -> list[_Job]:
                 state=state,
                 reason=_clean_reason(last) if is_reason else None,
                 nodes=last if last and not is_reason else None,
+            )
+        )
+    return jobs
+
+
+# A row of squeue's default format, without its header:
+# JOBID PARTITION NAME USER ST TIME NODES NODELIST(REASON)
+_DEFAULT_ROW = re.compile(
+    r"^\s*(?P<id>\d[\w\[\]+-]*)\s+\S+\s+\S+\s+\S+\s+(?P<st>[A-Z]{1,3})"
+    r"\s+(?:\d+-)?[\d:]+\s+\d+\s+(?P<last>.+?)\s*$"
+)
+
+
+def _parse_squeue_rows(text: str) -> list[_Job]:
+    """Fallback for rows pasted without the header line (models drop it)."""
+    jobs: list[_Job] = []
+    for line in text.splitlines():
+        match = _DEFAULT_ROW.match(line)
+        if not match or match["st"] not in STATES:
+            continue
+        last = match["last"]
+        is_reason = last.startswith("(")
+        jobs.append(
+            _Job(
+                job_id=match["id"],
+                state=match["st"],
+                reason=_clean_reason(last) if is_reason else None,
+                nodes=None if is_reason else last,
             )
         )
     return jobs
