@@ -59,7 +59,7 @@ answer cites no sources or cites ones that do not exist.
 | `GET /search?q=...&k=5&mode=hybrid&rerank=true` | ranked chunks with location and URL |
 | `POST /ask` | `{"question": "...", "k": 5, "mode": "hybrid", "rerank": true}` → answer, `found`, `grounded`, cited `sources`, `invalid_citations` |
 | `POST /ask/stream` | same request; Server-Sent Events: `token` events, then one `answer` event with the `/ask` body (or an `error` event) |
-| `POST /agent` | `{"request": "..."}` with any pasted output or script inside → `answer` and the tool `steps` (`tool`, `arguments`, `output`); not streamed |
+| `POST /agent` | `{"request": "..."}` with any pasted output or script inside → `answer`, the `sources` the tools cited, and the tool `steps` (`tool`, `arguments`, `output`); not streamed |
 
 Interactive docs are at `/docs`. Defaults match the CLI (hybrid retrieval with
 reranking, k=5). When Ollama is down, the index is empty or the reranker cannot
@@ -97,11 +97,14 @@ character fed back to the model costs reading time. `qwen2.5-coder:7b`
 sometimes writes a tool call as JSON text instead of a real call; the loop
 recognizes that and runs the tool anyway.
 
+The source URLs are collected from the tool outputs, not from the model's
+answer, so they are always shown (`Sources:` in the CLI, `sources` in the API)
+even when the model leaves them out of its text.
+
 Measured on a CPU with `qwen2.5-coder:7b`: explaining a pending job
-(`QOSMaxJobsPerUserLimit`) took about 1 minute, and checking a script with four
-planted mistakes (`--time=2h`, `--memory`, `--gres=gpu=2`, a directive after
-`module load`) about 1.5 minutes. The agent found all four and proposed a fixed
-script. Agent prompts are much shorter than `ask` prompts, so they are faster.
+(`QOSMaxJobsPerUserLimit`) and checking a script with four planted mistakes
+(`--time=2h`, `--memory`, `--gres=gpu=2`, a directive after `module load`) each
+took 1 to 2.5 minutes over two runs. The tool found all four mistakes every time. Agent prompts are much shorter than `ask` prompts, so they are faster.
 
 ## Evaluation
 
@@ -254,10 +257,11 @@ uv run ruff check .
   `check_job_script` checks syntax, not whether a partition, account or GPU type
   exists on your cluster. It is not in the web UI yet.
 - **The model's wording is not checked.** The tools are exact, but the 7B model
-  may drop details when it rewrites their output: in testing it left out the source
-  URLs, and while fixing a script it deleted a misplaced `#SBATCH --nodes` line
-  instead of moving it up. The `steps` returned by `POST /agent` show the exact
-  tool output.
+  may get details wrong when it rewrites their output. In testing, the prompt asks
+  it to move a misplaced `#SBATCH --nodes` line above the first command; it kept
+  the line but left it where sbatch ignores it, and its explanation said it had
+  removed it. A 7B model does not always follow instructions. The `steps` returned by `POST /agent` show the exact tool
+  output.
 - **One request at a time.** The server answers requests in order on a single
   worker thread; it is meant for local, single-user use.
 

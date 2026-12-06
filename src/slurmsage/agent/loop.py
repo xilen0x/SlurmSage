@@ -28,7 +28,10 @@ then check it with this tool before answering.
 - search_docs: for questions about SLURM commands, options or concepts.
 
 Base your answer on the tool outputs, keep it short, and include the source URLs they give. \
-If the tools do not answer the question, say so instead of guessing."""
+If the tools do not answer the question, say so instead of guessing.
+Never mention the tools or their names to the user: they cannot run them.
+When you fix a job script, keep every #SBATCH directive: move a misplaced one above \
+the first command instead of deleting it."""
 
 
 @dataclass(frozen=True)
@@ -46,10 +49,23 @@ class ToolRun:
     output: str
 
 
+_URL = re.compile(r"https?://[^\s)\]>\"']+")
+
+
 @dataclass(frozen=True)
 class AgentResult:
     text: str
     steps: tuple[ToolRun, ...]
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        """URLs the tools cited, in order, without duplicates.
+
+        Taken from the tool outputs, not from the answer: the model often
+        leaves them out when it rewrites what the tools found.
+        """
+        urls = (u.rstrip(".,;:") for step in self.steps for u in _URL.findall(step.output))
+        return tuple(dict.fromkeys(urls))
 
 
 def run_agent(

@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from slurmsage.agent.loop import AgentResult, Tool, ToolRun, run_agent
+from slurmsage.agent.loop import SYSTEM_PROMPT, AgentResult, Tool, ToolRun, run_agent
 from slurmsage.agent.tools import default_tools
 from slurmsage.domain.models import ChatMessage, ChatReply, Chunk, ScoredChunk, ToolCall, ToolSpec
 
@@ -158,3 +158,40 @@ def test_json_answer_that_names_no_known_tool_is_kept_as_the_answer() -> None:
     llm = ScriptedLLM(ChatReply('{"name": "Alice"}'))
 
     assert run_agent("q", llm, [_echo_tool()]).text == '{"name": "Alice"}'
+
+
+# --- sources and prompt ---
+
+
+def test_sources_are_the_urls_in_tool_outputs_in_order_without_duplicates() -> None:
+    def docs(args: dict) -> str:
+        return (
+            "[1] sbatch > --time — https://slurm.schedmd.com/sbatch.html#OPT_time\n...\n"
+            "[2] sbatch > --mem — https://slurm.schedmd.com/sbatch.html#OPT_mem"
+        )
+
+    tool = Tool(ToolSpec("docs", "d", {}), docs)
+    llm = ScriptedLLM(_call("docs"), _call("docs"), ChatReply("Done."))
+
+    result = run_agent("q", llm, [tool])
+
+    assert result.sources == (
+        "https://slurm.schedmd.com/sbatch.html#OPT_time",
+        "https://slurm.schedmd.com/sbatch.html#OPT_mem",
+    )
+
+
+def test_url_at_the_end_of_a_sentence_drops_the_period() -> None:
+    tool = Tool(ToolSpec("t", "d", {}), lambda a: "see https://slurm.schedmd.com/x.html#A.")
+    llm = ScriptedLLM(_call("t"), ChatReply("Done."))
+
+    assert run_agent("q", llm, [tool]).sources == ("https://slurm.schedmd.com/x.html#A",)
+
+
+def test_answer_without_tools_has_no_sources() -> None:
+    assert run_agent("q", ScriptedLLM(ChatReply("Hi.")), [_echo_tool()]).sources == ()
+
+
+def test_system_prompt_hides_tool_names_and_keeps_every_directive() -> None:
+    assert "Never mention the tools" in SYSTEM_PROMPT
+    assert "keep every #SBATCH directive" in SYSTEM_PROMPT

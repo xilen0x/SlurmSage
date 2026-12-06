@@ -233,6 +233,10 @@ def _agent(services: Services, retriever: Retriever, request: str, input_path: s
         request = f"{request}\n\n{pasted.strip()}"
     result = run_agent(request, services.llm, default_tools(retriever.retrieve))
     print(result.text)
+    if result.sources:
+        print("\nSources:")
+        for url in result.sources:
+            print(f"  {url}")
     if result.steps:
         print(f"\nTools used: {', '.join(step.name for step in result.steps)}")
     return 0

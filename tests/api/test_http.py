@@ -367,6 +367,10 @@ def test_agent_returns_the_answer_and_each_tool_step(tmp_path) -> None:
         }
     ]
     assert body["steps"][0]["output"].startswith("Job 9: PENDING (PD)")
+    assert body["sources"] == [
+        "https://slurm.schedmd.com/squeue.html#SECTION_JOB-STATE-CODES",
+        "https://slurm.schedmd.com/squeue.html#SECTION_JOB-REASON-CODES",
+    ]
     assert len(llm.threads) == 1
     assert llm.threads != {threading.main_thread().name}
 
