@@ -12,6 +12,8 @@ import re
 
 SBATCH_URL = "https://slurm.schedmd.com/sbatch.html"
 _MAX_ISSUES = 10
+# Reprinting a long script would cost the model minutes of reading on a CPU.
+_MAX_REPRINT_LINES = 60
 
 # Long option -> short form, extracted from the OPT_* entries of sbatch.html.
 OPTIONS: dict[str, str | None] = {
@@ -68,25 +70,32 @@ _GRES_HELP = 'each comma-separated entry is "name[[:type]:count]", e.g. gpu:a100
 
 
 def check_job_script(script: str) -> str:
-    """List the problems found in `script`'s directives, one line each."""
+    """List the problems found in `script`'s directives, one line each.
+
+    If some directives come after the first command, the script is also
+    reprinted with them moved up, so the fix does not depend on the model
+    rewriting it correctly.
+    """
+    lines = script.splitlines()
     issues: list[str] = []
     directives = 0
     first_command: int | None = None
-    for number, line in enumerate(script.splitlines(), start=1):
+    misplaced: list[int] = []
+    for number, line in enumerate(lines, start=1):
         stripped = line.strip()
         if stripped.startswith("#SBATCH"):
+            directives += 1
             if first_command is not None:
+                misplaced.append(number)
                 issues.append(
                     f"Line {number}: ignored — #SBATCH directives after the first command "
                     f"(line {first_command}) are not processed. {SBATCH_URL}#SECTION_DESCRIPTION"
                 )
-                continue
-            directives += 1
             issues.extend(f"Line {number}: {issue}" for issue in _check_directive(stripped))
         elif stripped and not stripped.startswith("#") and first_command is None:
             first_command = number
 
-    if directives == 0 and not issues:
+    if directives == 0:
         return (
             "No #SBATCH directives found. Paste the whole job script, including its #SBATCH lines."
         )
@@ -98,7 +107,21 @@ def check_job_script(script: str) -> str:
     shown = issues[:_MAX_ISSUES]
     if len(issues) > _MAX_ISSUES:
         shown.append(f"... and {len(issues) - _MAX_ISSUES} more.")
+    if misplaced and first_command is not None:
+        shown.append(_reordered(lines, first_command, misplaced))
     return "\n".join(shown)
+
+
+def _reordered(lines: list[str], first_command: int, misplaced: list[int]) -> str:
+    """The script with the misplaced directives moved just above the first
+    command; every other line keeps its place."""
+    if len(lines) > _MAX_REPRINT_LINES:
+        return "The script is too long to reprint: move those lines above the first command."
+    moved = [lines[n - 1] for n in misplaced]
+    kept = [line for n, line in enumerate(lines, start=1) if n not in misplaced]
+    at = first_command - 1  # no misplaced line comes before the first command
+    fixed = kept[:at] + moved + kept[at:]
+    return "Script with the ignored directives moved above the first command:\n" + "\n".join(fixed)
 
 
 def _check_directive(directive: str) -> list[str]:

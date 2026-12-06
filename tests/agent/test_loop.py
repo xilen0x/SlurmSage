@@ -195,3 +195,31 @@ def test_answer_without_tools_has_no_sources() -> None:
 def test_system_prompt_hides_tool_names_and_keeps_every_directive() -> None:
     assert "Never mention the tools" in SYSTEM_PROMPT
     assert "keep every #SBATCH directive" in SYSTEM_PROMPT
+    assert "start from that script" in SYSTEM_PROMPT
+
+
+# Seen live (2 of 3 runs): after a long tool output the model returns that
+# output verbatim, wrapped in Qwen's <tool_response> tags, as its answer.
+ECHO_NOTE = "The model did not write an answer. What the checks found:"
+
+
+def test_answer_that_echoes_tool_output_in_tags_is_replaced_by_a_clear_note() -> None:
+    llm = ScriptedLLM(
+        _call("echo", text="hi"), ChatReply("<tool_response>\necho: hi\n</tool_response>")
+    )
+
+    result = run_agent("q", llm, [_echo_tool()])
+
+    assert result.text == f"{ECHO_NOTE}\n\necho: hi"
+
+
+def test_answer_identical_to_the_tool_output_is_replaced_too() -> None:
+    llm = ScriptedLLM(_call("echo", text="hi"), ChatReply("echo: hi"))
+
+    assert run_agent("q", llm, [_echo_tool()]).text == f"{ECHO_NOTE}\n\necho: hi"
+
+
+def test_answer_that_quotes_part_of_a_tool_output_is_kept() -> None:
+    llm = ScriptedLLM(_call("echo", text="hi"), ChatReply("The tool said: echo: hi. All good."))
+
+    assert run_agent("q", llm, [_echo_tool()]).text == "The tool said: echo: hi. All good."

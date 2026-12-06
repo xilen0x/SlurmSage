@@ -92,3 +92,56 @@ def test_output_stays_compact() -> None:
     script = _script(*["--memory=1"] * 20)
 
     assert len(check_job_script(script)) < 1500
+
+
+# --- reordered script ---
+
+MISPLACED = """\
+#!/bin/bash
+#SBATCH --job-name=train
+# load the environment
+module load python
+#SBATCH --nodes=1
+#SBATCH --time=10
+srun python train.py
+"""
+
+
+def test_ignored_directives_are_moved_above_the_first_command() -> None:
+    out = check_job_script(MISPLACED)
+
+    fixed = out.split("ignored directives moved above the first command:\n", 1)[1]
+    assert fixed == (
+        "#!/bin/bash\n"
+        "#SBATCH --job-name=train\n"
+        "# load the environment\n"
+        "#SBATCH --nodes=1\n"
+        "#SBATCH --time=10\n"
+        "module load python\n"
+        "srun python train.py"
+    )
+
+
+def test_moved_directives_are_also_checked() -> None:
+    script = "#!/bin/bash\nhostname\n#SBATCH --time=2h\n"
+
+    out = check_job_script(script)
+
+    assert "Line 3: ignored" in out
+    assert "Line 3: invalid --time '2h'" in out
+
+
+def test_script_without_misplaced_directives_is_not_reprinted() -> None:
+    out = check_job_script("#!/bin/bash\n#SBATCH --time=2h\nhostname\n")
+
+    assert "moved above" not in out
+
+
+def test_long_script_is_not_reprinted_to_keep_the_output_compact() -> None:
+    script = "#!/bin/bash\nhostname\n#SBATCH -N 1\n" + "echo step\n" * 100
+
+    out = check_job_script(script)
+
+    assert "Line 3: ignored" in out
+    assert "too long to reprint" in out
+    assert "echo step" not in out
