@@ -1,6 +1,7 @@
 """Command-line entry point. Adapters are picked in `composition`."""
 
 import argparse
+import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -10,7 +11,13 @@ from slurmsage.adapters.fastembed_reranker import DEFAULT_RERANK_MODEL
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
 from slurmsage.agent.loop import run_agent
 from slurmsage.agent.tools import default_tools
-from slurmsage.api.composition import SERVICE_ERRORS, Services, Settings, default_services
+from slurmsage.api.composition import (
+    SERVICE_ERRORS,
+    Services,
+    Settings,
+    default_services,
+    ollama_url,
+)
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.generation.answerer import answer_question
@@ -40,7 +47,9 @@ def main(
 ) -> int:
     args = _parser().parse_args(argv)
     configure_trace_output(args.trace)
-    settings = Settings(data_dir=args.data_dir, llm_model=args.llm_model)
+    settings = Settings(
+        data_dir=args.data_dir, llm_model=args.llm_model, ollama_url=ollama_url(os.environ)
+    )
     try:
         if args.command == "serve":
             return _serve(

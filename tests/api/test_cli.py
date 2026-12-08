@@ -308,6 +308,15 @@ def test_ask_prints_the_answer_and_only_the_cited_sources(tmp_path, embedder, ca
     assert "sbatch" not in out
 
 
+def test_ollama_host_env_selects_the_ollama_server(tmp_path, embedder, monkeypatch) -> None:
+    monkeypatch.setenv("OLLAMA_HOST", "host.docker.internal:11434")
+    seen: list[Settings] = []
+
+    _run(["ingest"], tmp_path, embedder, seen=seen)
+
+    assert seen[0].ollama_url == "http://host.docker.internal:11434"
+
+
 def test_ask_with_trace_writes_one_json_line_to_stderr(tmp_path, embedder, capsys) -> None:
     _run(["ingest"], tmp_path, embedder)
     capsys.readouterr()
