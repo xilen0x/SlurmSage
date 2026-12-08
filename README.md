@@ -21,6 +21,7 @@ Measured with the default setup (hybrid retrieval + cross-encoder reranking,
 | Answers that pass every check (19 cases) | **0.74** |
 | Answerable questions answered with a real citation | **0.86** |
 | Out-of-scope questions correctly refused | **1.00** |
+| Agent: expected tool called (12 cases, 2 runs) | **0.83** (pass: 0.67) |
 | Average time per answer on CPU | ~2 min (most of it is generation, see [Demo](#demo)) |
 
 ## Architecture
@@ -76,6 +77,7 @@ uv run slurmsage ask "How do I cancel a job?"    # answer with cited sources
 uv run slurmsage search "how to use job arrays"  # inspect what retrieval returns
 uv run slurmsage eval -k 5                       # measure retrieval quality
 uv run slurmsage eval-answers                    # measure answer quality (slow)
+uv run slurmsage eval-agent                      # measure the agent's tool choice and answers (slow)
 uv run slurmsage ask "..." --mode dense --no-rerank  # faster, less accurate retrieval
 uv run slurmsage serve                           # web UI and HTTP API on http://127.0.0.1:8000
 squeue -u $USER > jobs.txt && uv run slurmsage agent "Why is my job pending?" --input jobs.txt
@@ -129,6 +131,12 @@ the 108 seconds.
 <http://127.0.0.1:8000> to ask questions in the browser: the answer streams in as
 the model writes it, each `[n]` links to its source, and a warning appears when an
 answer cites no sources or cites ones that do not exist.
+
+**Check my job or script** switches the page to the [agent](#agent): paste
+`squeue` / `scontrol show job` output or a job script, ask what is wrong, and
+the answer comes with its sources and a collapsible *How it got there* list of
+the tool calls (tool, arguments, output). The agent does not stream, so a
+*Working…* line counts the seconds meanwhile (1–2 minutes on a CPU).
 
 ![SlurmSage web UI answering "How can I submit many similar jobs at once?" with a cited source](docs/images/web-ui.png)
 
@@ -320,6 +328,41 @@ Findings:
   `many-similar-jobs` the relevant chunk is not in the top 5 (see retrieval misses
   above), so refusing is the correct behaviour. Retrieval is now the bottleneck.
 
+### Agent
+
+`evals/agent.jsonl` holds 12 cases with pasted input: `squeue` and
+`scontrol show job` output for four pending reasons, job scripts with one planted
+mistake each, a correct script, and three documentation questions. Each case
+names the tool the agent must call and the key facts its answer must mention;
+the facts are taken from what the tools really report (a test checks it).
+`slurmsage eval-agent` reports:
+
+- **tool**: cases where the expected tool was called.
+- **facts**: cases whose answer mentions every key fact.
+- **echo**: answers that are only the tool output repeated back.
+- **pass**: right tool and every key fact.
+
+| `--llm-model` | pass | tool | facts | echo | avg latency* |
+|---|---|---|---|---|---|
+| `qwen2.5-coder:7b`, run 1 | 0.67 | 0.83 | 0.75 | 0.00 | 72 s |
+| `qwen2.5-coder:7b`, run 2 | 0.67 | 0.83 | 0.75 | 0.00 | 64 s |
+
+\* 4-core CPU, no GPU.
+
+Findings:
+
+- **Pasted output and scripts: right tool every time** (9 of 9 cases in both
+  runs). This is what the web UI's agent mode is for.
+- **Documentation questions are the weak spot.** For "more memory per node"
+  and "many similar jobs" the model did not call `search_docs` in either run
+  and answered from its own knowledge, without sources.
+- **It fixes without explaining.** For a directive placed after the first
+  command it returned the reordered script, correct, but never said that
+  sbatch ignores such lines.
+- **The model is not deterministic.** The totals were identical, but one case
+  (`pending-qos-limit`) passed in one run and not the other.
+- **No echoes.** The tool output was never returned as the answer.
+
 `ingest` is incremental: only new or changed chunks are embedded, so re-running it
 is fast. The first run embeds ~2,000 chunks and takes several minutes on CPU.
 
@@ -423,13 +466,17 @@ push to `main` and every pull request.
   public SLURM documentation.
 - **The agent cannot see your cluster.** It only knows what you paste, and
   `check_job_script` checks syntax, not whether a partition, account or GPU type
-  exists on your cluster. It is not in the web UI yet.
+  exists on your cluster.
 - **The model's wording is not checked.** The tools are exact, but the 7B model
   may get details wrong when it rewrites their output: in testing it moved the
   misplaced directives correctly but left an invalid `--time=2h` unfixed, even
-  though the check reported it. In 2 of 3 runs it returned the check's output
-  verbatim instead of an answer; the agent detects that and shows it under a
-  note saying so. The `steps` returned by `POST /agent` show the exact tool output.
+  though the check reported it. In early manual tests it sometimes returned the
+  check's output verbatim instead of an answer (never in the 24 answers of the two
+  eval runs); the
+  agent detects that and shows it under a note saying so. It may also answer a
+  documentation question from memory, without sources (see
+  [Evaluation](#agent-1)). The `steps` returned by `POST /agent` and the web
+  UI's *How it got there* show the exact tool output.
 - **One request at a time.** The server answers requests in order on a single
   worker thread; it is meant for local, single-user use.
 
@@ -442,7 +489,7 @@ push to `main` and every pull request.
 - [x] Offline agent: explain pasted job output, check and draft job scripts (CLI and API)
 - [x] CI (lint and tests) and per-query traces (latency per stage, tokens)
 - [x] Docker image (Ollama stays on the host)
-- [ ] Agent in the web UI, and an evaluation set for its tool choices
+- [x] Agent in the web UI, and an evaluation set for its tool choices
 - [ ] Lower latency on CPU
 
 ## Data sources

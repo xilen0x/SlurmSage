@@ -504,3 +504,101 @@ def test_agent_without_tool_calls_prints_no_tools_line(tmp_path, embedder, capsy
 
     out = capsys.readouterr().out
     assert out == "Use scancel.\n"
+
+
+# --- eval-agent ---
+
+
+class AgentEvalLLM(FakeLLM):
+    """Per request: pick a tool from the content, then answer with its output."""
+
+    def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply:
+        tool_outputs = [m.content for m in messages if m.role == "tool"]
+        if tool_outputs:
+            return ChatReply(f"Answer: {tool_outputs[-1]}")
+        return ChatReply("", tool_calls=(self._pick(messages[1].content),))
+
+    def _pick(self, user: str) -> ToolCall:
+        if "#SBATCH" in user:
+            return ToolCall("check_job_script", {"script": user})
+        if "JOBID" in user or "JobState" in user:
+            return ToolCall("explain_job", {"text": user})
+        return ToolCall("search_docs", {"query": user})
+
+
+class EchoAgentLLM(AgentEvalLLM):
+    """Returns the tool output verbatim, which the loop turns into an echo note."""
+
+    def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply:
+        tool_outputs = [m.content for m in messages if m.role == "tool"]
+        if tool_outputs:
+            return ChatReply(tool_outputs[-1])
+        return ChatReply("", tool_calls=(self._pick(messages[1].content),))
+
+
+def _agent_cases(tmp_path: Path) -> Path:
+    cases = tmp_path / "agent.jsonl"
+    cases.write_text(
+        '{"id": "pending", "request": "why pending?",'
+        ' "input": "JOBID ST NODELIST(REASON)\\n1234 PD (Priority)",'
+        ' "expect_tools": ["explain_job"], "must_mention": ["Priority"]}\n'
+        '{"id": "docs-mem", "request": "how do I set memory per node?",'
+        ' "expect_tools": ["search_docs"], "must_mention": ["--mem"]}\n'
+        '{"id": "mismatch", "request": "why pending?",'
+        ' "input": "JOBID ST NODELIST(REASON)\\n1234 PD (Priority)",'
+        ' "expect_tools": ["check_job_script"], "must_mention": ["--time"]}\n'
+    )
+    return cases
+
+
+def test_eval_agent_reports_each_case_and_the_summary(tmp_path, embedder, capsys) -> None:
+    cases = _agent_cases(tmp_path)
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    code = _run(["eval-agent", "--cases", str(cases)], tmp_path, embedder, llm=AgentEvalLLM())
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "PASS  pending" in out
+    assert "PASS  docs-mem" in out
+    assert "FAIL  mismatch  did not call: check_job_script" in out
+    assert "pass: 0.67" in out
+    assert "tool: 0.67" in out
+    assert "facts: 0.67" in out
+    assert "echo: 0.00" in out
+    assert f"model={DEFAULT_CHAT_MODEL} mode=hybrid+rerank" in out
+
+
+def test_eval_agent_flags_echoed_answers(tmp_path, embedder, capsys) -> None:
+    cases = tmp_path / "agent.jsonl"
+    cases.write_text(
+        '{"id": "pending", "request": "why pending?",'
+        ' "input": "JOBID ST NODELIST(REASON)\\n1234 PD (Priority)",'
+        ' "expect_tools": ["explain_job"], "must_mention": ["Priority"]}\n'
+    )
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    code = _run(["eval-agent", "--cases", str(cases)], tmp_path, embedder, llm=EchoAgentLLM())
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "PASS  pending  echo" in out
+    assert "echo: 1.00" in out
+
+
+def test_eval_agent_on_empty_index_tells_how_to_build_it(tmp_path, embedder, capsys) -> None:
+    assert _run(["eval-agent"], tmp_path, embedder, llm=AgentEvalLLM()) == 1
+
+    assert "slurmsage ingest" in capsys.readouterr().err
+
+
+def test_help_lists_the_eval_agent_command_without_breaking_the_others(capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["--help"])
+
+    out = capsys.readouterr().out
+    assert exc.value.code == 0
+    for command in ("eval-agent", "eval-answers", "eval", "agent", "ask"):
+        assert command in out

@@ -335,6 +335,34 @@ def test_root_serves_the_web_ui(tmp_path) -> None:
     assert "/ask/stream" in response.text
 
 
+def test_root_offers_a_mode_selector(tmp_path) -> None:  # S6
+    client, _ = _serve(tmp_path)
+
+    text = client.get("/").text
+
+    # Two accessible mode buttons with an aria-pressed state.
+    assert 'role="group"' in text
+    assert "aria-pressed" in text
+    assert ">Ask<" in text
+    assert "Check my job or script" in text
+
+
+def test_root_has_the_agent_form_that_posts_to_agent(tmp_path) -> None:  # S6, S2
+    client, _ = _serve(tmp_path)
+
+    text = client.get("/").text
+
+    # A request input and a large textarea for the pasted output or job script.
+    assert 'placeholder="Why is my job pending?"' in text
+    assert "Pasted squeue/scontrol output or job script" in text
+    # It calls POST /agent and renders the tool steps collapsibly.
+    assert 'fetch("/agent"' in text
+    assert "How it got there" in text
+    # S2: a working indicator with elapsed time and a CPU note.
+    assert "Working" in text
+    assert "minute" in text
+
+
 # --- agent ---
 
 
@@ -392,3 +420,19 @@ def test_agent_reports_ollama_down_as_503(tmp_path) -> None:
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Cannot reach Ollama."}
+
+
+def test_hidden_elements_stay_hidden_whatever_their_display(tmp_path) -> None:  # S6
+    # `form { display: flex }` used to override [hidden], so the Ask form
+    # stayed visible in agent mode. A global rule keeps `hidden` authoritative.
+    client, _ = _serve(tmp_path)
+
+    assert "[hidden] { display: none !important; }" in client.get("/").text
+
+
+def test_agent_sources_span_the_whole_source_row(tmp_path) -> None:  # S6
+    # Source rows are a grid with a narrow [n] column; agent sources have no
+    # number, so their link must span both columns or it is squeezed to ~32px.
+    client, _ = _serve(tmp_path)
+
+    assert "#agent-sources a { grid-column: 1 / -1;" in client.get("/").text

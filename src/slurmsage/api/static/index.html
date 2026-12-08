@@ -74,6 +74,75 @@
     outline-offset: 2px;
   }
 
+  .modes {
+    display: flex;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+  }
+  .mode {
+    font: 600 0.9rem var(--sans);
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    padding: 0.4rem 1rem;
+  }
+  .mode[aria-pressed="true"] {
+    color: var(--panel);
+    background: var(--ink);
+    border-color: var(--ink);
+  }
+
+  #agent { align-items: stretch; }
+  .agent-fields {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  #agent-request {
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: 500 clamp(1.3rem, 2.6vw, 1.9rem)/1.25 var(--sans);
+    letter-spacing: -0.015em;
+    padding: 0.25rem 0;
+  }
+  #agent-request::placeholder { color: #5f6b77; }
+  #agent-request:focus { outline: none; }
+  #agent-input {
+    min-height: 11rem;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    background: var(--panel);
+    color: var(--ink);
+    font: 0.9rem/1.5 var(--mono);
+    letter-spacing: 0;
+    padding: 0.7rem 0.9rem;
+  }
+  #agent-input:focus { outline: none; border-color: var(--cite); }
+
+  .steps {
+    margin-top: 1.5rem;
+    max-width: 70ch;
+    border-top: 1px solid var(--rule);
+    padding-top: 0.75rem;
+  }
+  .steps summary { cursor: pointer; font-weight: 600; font-size: 0.95rem; }
+  .steps ol { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+  .steps li { margin-bottom: 1rem; }
+  .steps .tool { font: 600 0.9rem var(--mono); color: var(--cite); }
+  .steps pre {
+    white-space: pre-wrap;
+    overflow-x: auto;
+    background: var(--ink);
+    color: #e6ecf1;
+    padding: 0.6rem 0.8rem;
+    border-radius: 3px;
+    margin: 0.4rem 0 0;
+    font: 0.85rem/1.5 var(--mono);
+  }
+
   .status {
     min-height: 1.6rem;
     margin: 0.9rem 0 1.5rem;
@@ -88,7 +157,9 @@
     gap: 2.5rem;
     align-items: start;
   }
-  .result[hidden] { display: none; }
+  [hidden] { display: none !important; }
+  /* Agent sources have no [n] number: span the number column too. */
+  #agent-sources a { grid-column: 1 / -1; overflow-wrap: anywhere; }
   .answer { max-width: 70ch; white-space: pre-wrap; }
   .answer.writing::after {
     content: "";
@@ -164,10 +235,26 @@
     <p>Ask about submitting and managing jobs with SLURM. Answers come only from the official documentation and cite it.</p>
   </header>
 
+  <div class="modes" role="group" aria-label="Mode">
+    <button type="button" id="mode-ask" class="mode" aria-pressed="true">Ask</button>
+    <button type="button" id="mode-agent" class="mode" aria-pressed="false">Check my job or script</button>
+  </div>
+
   <form id="ask">
     <textarea id="question" name="question" rows="1" required aria-label="Question"
       placeholder="How do I request more memory for my job?"></textarea>
     <button type="submit" id="send">Ask</button>
+  </form>
+
+  <form id="agent" hidden>
+    <div class="agent-fields">
+      <input id="agent-request" name="agent-request" required aria-label="Request"
+        placeholder="Why is my job pending?">
+      <textarea id="agent-input" name="agent-input" rows="8"
+        aria-label="Pasted squeue/scontrol output or job script"
+        placeholder="Paste your squeue / scontrol show job output or job script here"></textarea>
+    </div>
+    <button type="submit" id="agent-send">Check</button>
   </form>
 
   <p class="status" id="status" role="status" aria-live="polite"></p>
@@ -180,6 +267,21 @@
     <aside>
       <h2>Sources</h2>
       <ol id="sources"></ol>
+    </aside>
+  </section>
+
+  <section class="result" id="agent-result" hidden>
+    <div>
+      <div class="answer" id="agent-answer"></div>
+      <p class="warning" id="agent-warning" hidden></p>
+      <details class="steps" id="agent-steps" hidden>
+        <summary>How it got there</summary>
+        <ol id="agent-step-list"></ol>
+      </details>
+    </div>
+    <aside>
+      <h2>Sources</h2>
+      <ol id="agent-sources"></ol>
     </aside>
   </section>
 </div>
@@ -321,6 +423,113 @@ function escapeHtml(s) {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 function escapeAttr(s) { return escapeHtml(s); }
+
+// --- agent mode ---
+
+const modeAsk = $("mode-ask"), modeAgent = $("mode-agent");
+const agentForm = $("agent"), agentRequest = $("agent-request"), agentInput = $("agent-input");
+const agentSend = $("agent-send"), agentResult = $("agent-result");
+const agentAnswer = $("agent-answer"), agentWarning = $("agent-warning");
+const agentSources = $("agent-sources"), agentSteps = $("agent-steps"), agentStepList = $("agent-step-list");
+let agentTimer = null;
+
+function selectMode(agent) {
+  modeAsk.setAttribute("aria-pressed", String(!agent));
+  modeAgent.setAttribute("aria-pressed", String(agent));
+  form.hidden = agent;
+  agentForm.hidden = !agent;
+  // Switching mode clears whichever conversation was on screen.
+  result.hidden = true;
+  agentResult.hidden = true;
+  setStatus("");
+  (agent ? agentRequest : question).focus();
+}
+modeAsk.addEventListener("click", () => selectMode(false));
+modeAgent.addEventListener("click", () => selectMode(true));
+
+// Enter in the short request box submits; the big paste box keeps newlines.
+agentRequest.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); agentForm.requestSubmit(); }
+});
+
+agentForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const request = agentRequest.value.trim();
+  if (!request) return;
+  const pasted = agentInput.value.trim();
+  // Same string `slurmsage agent --input` builds: the request, then the pasted text.
+  const body = pasted ? `${request}\n\n${pasted}` : request;
+  startAgent();
+  try {
+    const response = await fetch("/agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ request: body }),
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(typeof err.detail === "string" ? err.detail : `The server answered ${response.status}.`);
+    }
+    finishAgent(await response.json());
+  } catch (err) {
+    stopAgent();
+    setStatus("");
+    showAgentWarning(`Could not answer: ${err.message}`);
+    agentResult.hidden = false;
+  }
+});
+
+function startAgent() {
+  agentSend.disabled = true;
+  agentResult.hidden = true;
+  agentAnswer.textContent = "";
+  agentWarning.hidden = true;
+  agentSources.innerHTML = "";
+  agentStepList.innerHTML = "";
+  agentSteps.hidden = true;
+  const began = Date.now();
+  const tick = () => {
+    const s = Math.floor((Date.now() - began) / 1000);
+    statusLine.innerHTML = `Working\u2026 <span class="clock">${s}s</span>. ` +
+      "On a CPU this can take 1\u20132 minutes.";
+  };
+  tick();
+  agentTimer = setInterval(tick, 1000);
+}
+
+function stopAgent() {
+  clearInterval(agentTimer);
+  agentSend.disabled = false;
+}
+
+function finishAgent(data) {
+  stopAgent();
+  setStatus("");
+  // Render the answer the same safe way as ask mode (escape, then markup).
+  agentAnswer.innerHTML = render(data.answer);
+  for (const url of data.sources) {
+    const li = document.createElement("li");
+    li.innerHTML = `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>`;
+    agentSources.append(li);
+  }
+  if (!data.sources.length) {
+    agentSources.innerHTML = `<li class="none">No sources cited.</li>`;
+  }
+  for (const step of data.steps) {
+    const li = document.createElement("li");
+    const args = escapeHtml(JSON.stringify(step.arguments));
+    li.innerHTML = `<div class="tool">${escapeHtml(step.tool)}</div>` +
+      `<pre>${args}</pre><pre>${escapeHtml(step.output)}</pre>`;
+    agentStepList.append(li);
+  }
+  agentSteps.hidden = !data.steps.length;
+  agentResult.hidden = false;
+}
+
+function showAgentWarning(text) {
+  agentWarning.textContent = agentWarning.hidden ? text : `${agentWarning.textContent} ${text}`;
+  agentWarning.hidden = false;
+}
 
 // EventSource cannot POST, so read the Server-Sent Events stream by hand.
 async function* readEvents(body) {
