@@ -335,6 +335,34 @@ def test_root_serves_the_web_ui(tmp_path) -> None:
     assert "/ask/stream" in response.text
 
 
+def test_root_offers_a_mode_selector(tmp_path) -> None:  # S6
+    client, _ = _serve(tmp_path)
+
+    text = client.get("/").text
+
+    # Two accessible mode buttons with an aria-pressed state.
+    assert 'role="group"' in text
+    assert "aria-pressed" in text
+    assert ">Ask<" in text
+    assert "Check my job or script" in text
+
+
+def test_root_has_the_agent_form_that_posts_to_agent(tmp_path) -> None:  # S6, S2
+    client, _ = _serve(tmp_path)
+
+    text = client.get("/").text
+
+    # A request input and a large textarea for the pasted output or job script.
+    assert 'placeholder="Why is my job pending?"' in text
+    assert "Pasted squeue/scontrol output or job script" in text
+    # It calls POST /agent and renders the tool steps collapsibly.
+    assert 'fetch("/agent"' in text
+    assert "How it got there" in text
+    # S2: a working indicator with elapsed time and a CPU note.
+    assert "Working" in text
+    assert "minute" in text
+
+
 # --- agent ---
 
 
