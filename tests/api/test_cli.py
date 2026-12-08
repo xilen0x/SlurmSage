@@ -382,6 +382,32 @@ def test_llm_model_defaults_and_can_be_overridden(tmp_path, embedder, capsys) ->
     assert [s.llm_model for s in seen] == [DEFAULT_CHAT_MODEL, "qwen2.5-coder:7b"]
 
 
+def test_llm_provider_defaults_to_ollama_and_openai_reads_the_environment(
+    tmp_path, embedder, monkeypatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-fake-cli")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
+    seen: list[Settings] = []
+    _run(["ingest"], tmp_path, embedder, seen=seen)
+    _run(["--llm-provider", "openai", "ask", "arrays?"], tmp_path, embedder, seen=seen)
+
+    assert seen[0].llm_provider == "ollama"
+    assert seen[1].llm_provider == "openai"
+    assert seen[1].openai_base_url == "https://openrouter.ai/api/v1"
+    assert seen[1].openai_api_key == "sk-fake-cli"
+
+
+def test_openai_provider_without_a_key_fails_cleanly(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    code = main(["--data-dir", str(tmp_path), "--llm-provider", "openai", "ask", "q"])
+
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err.startswith("error: OPENAI_API_KEY is not set")
+    assert "Traceback" not in err
+
+
 def test_eval_answers_reports_each_case_and_the_summary(tmp_path, embedder, capsys) -> None:
     cases = tmp_path / "answers.jsonl"
     cases.write_text(

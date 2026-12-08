@@ -17,6 +17,7 @@ from slurmsage.api.composition import (
     Settings,
     default_services,
     ollama_url,
+    openai_config,
 )
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
@@ -47,8 +48,14 @@ def main(
 ) -> int:
     args = _parser().parse_args(argv)
     configure_trace_output(args.trace)
+    openai_base_url, openai_api_key = openai_config(os.environ)
     settings = Settings(
-        data_dir=args.data_dir, llm_model=args.llm_model, ollama_url=ollama_url(os.environ)
+        data_dir=args.data_dir,
+        llm_model=args.llm_model,
+        ollama_url=ollama_url(os.environ),
+        llm_provider=args.llm_provider,
+        openai_base_url=openai_base_url,
+        openai_api_key=openai_api_key,
     )
     try:
         if args.command == "serve":
@@ -97,7 +104,15 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--llm-model",
         default=DEFAULT_CHAT_MODEL,
-        help=f"Ollama chat model used to answer (default: {DEFAULT_CHAT_MODEL})",
+        help=f"chat model used to answer (default: {DEFAULT_CHAT_MODEL}; "
+        "with --llm-provider openai, pass the hosted model name, e.g. gpt-4o-mini)",
+    )
+    parser.add_argument(
+        "--llm-provider",
+        choices=("ollama", "openai"),
+        default="ollama",
+        help="chat backend: ollama (local, default) or openai (any OpenAI-compatible API; "
+        "set OPENAI_BASE_URL and OPENAI_API_KEY). Embeddings always use Ollama.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(
