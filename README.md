@@ -1,11 +1,27 @@
 # SlurmSage
 
+[![CI](https://github.com/xilen0x/SlurmSage/actions/workflows/ci.yml/badge.svg)](https://github.com/xilen0x/SlurmSage/actions/workflows/ci.yml)
+
 RAG and agentic assistant for HPC users. SlurmSage answers questions about SLURM,
 job submission, and cluster usage, grounded in public documentation and citing its sources.
 
 New to HPC or SLURM? Start with the [SLURM primer](docs/slurm-primer.md).
 
 > Status: the RAG assistant works end to end (CLI, HTTP API and web UI). An offline agent explains pasted job output and checks job scripts from the CLI and the API; see [Agent](#agent).
+
+### Results at a glance
+
+Measured with the default setup (hybrid retrieval + cross-encoder reranking,
+`qwen2.5-coder:7b`, 4-core CPU, no GPU); details in [Evaluation](#evaluation).
+
+| Metric | Value |
+|---|---|
+| Retrieval hit@5 (40 reference questions) | **0.75** (dense baseline: 0.68) |
+| Retrieval MRR@5 | **0.60** (dense baseline: 0.54) |
+| Answers that pass every check (19 cases) | **0.74** |
+| Answerable questions answered with a real citation | **0.86** |
+| Out-of-scope questions correctly refused | **1.00** |
+| Average time per answer on CPU | ~2 min (most of it is generation, see [Demo](#demo)) |
 
 ## Architecture
 
@@ -15,6 +31,30 @@ Two independent flows:
 - **Query (online):** question → retrieve chunks → build prompt → LLM → answer with citations.
 
 The agent reuses the query flow as one of its tools (see [Agent](#agent)).
+
+```mermaid
+flowchart LR
+    subgraph ingestion["Ingestion (offline)"]
+        docs["SLURM docs<br/>(public HTML)"] --> chunk["Clean and chunk<br/>one chunk per man-page entry"]
+        chunk --> embed["Embed<br/>nomic-embed-text"]
+    end
+    embed --> index[("SQLite index<br/>sqlite-vec + FTS5")]
+
+    subgraph query["Query (online)"]
+        user(["CLI / web UI / HTTP API"]) --> retrieve["Hybrid retrieval<br/>dense + BM25, RRF"]
+        retrieve --> rerank["Rerank top 20<br/>cross-encoder"]
+        rerank --> prompt["Grounded prompt<br/>numbered sources"]
+        prompt --> llm["LLM<br/>qwen2.5-coder:7b"]
+        llm --> check["Check citations"]
+        check --> user
+        agent["Offline agent<br/>explain_job, check_job_script"] -- search_docs --> retrieve
+        user --> agent
+    end
+    index --> retrieve
+    ollama{{"Ollama (local)"}} -.- embed
+    ollama -.- llm
+    ollama -.- agent
+```
 
 ```
 src/slurmsage/
@@ -41,6 +81,23 @@ uv run slurmsage serve                           # web UI and HTTP API on http:/
 squeue -u $USER > jobs.txt && uv run slurmsage agent "Why is my job pending?" --input jobs.txt
 uv run slurmsage agent "Is this script correct?" --input job.sh   # check a job script
 ```
+
+### Demo
+
+A real run on a 4-core CPU with the default settings:
+
+```console
+$ uv run slurmsage --trace ask "How do I cancel a job?"
+To cancel a job, invoke `scancel` without the `--signal` option. This will send a SIGCONT to all steps to eventually wake them up, followed by a SIGTERM, wait for the KillWait duration defined in the `slurm.conf` file, and finally send a SIGKILL if they have not terminated. This gives time for the running job/step(s) to clean up. [1]
+
+Sources:
+[1] scancel > NOTES
+    https://slurm.schedmd.com/scancel.html#SECTION_NOTES
+{"event": "query", "operation": "ask", "question": "How do I cancel a job?", "found": true, "retrieved": 5, "cited": 1, "invalid_citations": 0, "k": 5, "total_ms": 108001.8, "stages_ms": {"retrieval": 1080.5, "rerank": 3761.9, "generation": 103159.2}, "prompt_tokens": 928, "completion_tokens": 87, "error": null}
+```
+
+The last line is the [trace](#observability) on stderr: generation took 103 of
+the 108 seconds.
 
 ### Web UI and HTTP API
 
@@ -105,6 +162,37 @@ Measured on a CPU with `qwen2.5-coder:7b`: explaining a pending job
 (`QOSMaxJobsPerUserLimit`) and checking a script with four planted mistakes
 (`--time=2h`, `--memory`, `--gres=gpu=2`, a directive after `module load`) each
 took 1 to 2.5 minutes over two runs. The tool found all four mistakes every time. Agent prompts are much shorter than `ask` prompts, so they are faster.
+
+## Observability
+
+`--trace` (a global option, before the command) writes one JSON line per query
+to stderr, for `ask`, `agent` and the server's `/ask`, `/ask/stream` and
+`/agent`. Without it nothing extra is printed.
+
+```bash
+uv run slurmsage --trace ask "How do I cancel a job?" 2>>traces.jsonl
+uv run slurmsage --trace serve 2>>traces.jsonl
+```
+
+| Field | Meaning |
+|---|---|
+| `operation` | `ask`, `ask_stream` or `agent` |
+| `question`, `k` | the request |
+| `total_ms` | wall time of the whole query |
+| `stages_ms` | time per stage: `retrieval` (embedding + search), `rerank`, `generation` (model time), `tools` (agent) |
+| `prompt_tokens`, `completion_tokens` | as reported by Ollama; summed over agent turns; `null` if not reported |
+| `found`, `retrieved`, `cited`, `invalid_citations` | answer outcome (`ask`) |
+| `steps` | tools the agent called, in order |
+| `error` | `null`, the exception type, or `cancelled` when a stream is closed before its answer |
+
+Stages never overlap: time spent reranking is not counted again under
+retrieval, so the stages add up to at most `total_ms`. "Cost" here is latency and
+tokens: the models run locally, so there is no per-call price. Lines are plain
+JSON, so `jq` is enough to summarise them:
+
+```bash
+jq -s 'map(.stages_ms.generation // 0) | add / length' traces.jsonl   # mean generation ms
+```
 
 ## Evaluation
 
@@ -232,6 +320,9 @@ On a machine with little RAM or disk, use the smaller model with
 `--llm-model qwen2.5-coder:3b` (~1.9 GB), at the cost of answers that cite their
 sources far less often (see [Evaluation](#evaluation)).
 
+Ollama is expected at `http://localhost:11434`; set `OLLAMA_HOST` (as for the
+Ollama CLI, e.g. `OLLAMA_HOST=gpu-box:11434`) to use another server.
+
 Tests do not need Ollama: they use in-memory fakes.
 
 ```bash
@@ -240,6 +331,9 @@ cp .env.example .env
 uv run pytest
 uv run ruff check .
 ```
+
+[GitHub Actions](.github/workflows/ci.yml) runs the same lint and tests on every
+push to `main` and every pull request.
 
 ## Limitations
 
@@ -272,6 +366,8 @@ uv run ruff check .
 - [x] Generation: grounded answers with citations, and retrieval and answer evals
 - [x] HTTP API, streaming and web UI
 - [x] Offline agent: explain pasted job output, check and draft job scripts (CLI and API)
+- [x] CI (lint and tests) and per-query traces (latency per stage, tokens)
+- [ ] Docker image
 - [ ] Agent in the web UI, and an evaluation set for its tool choices
 - [ ] Questions in Spanish and other languages
 - [ ] Lower latency on CPU
