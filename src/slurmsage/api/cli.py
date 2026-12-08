@@ -18,6 +18,7 @@ from slurmsage.ingestion.chunker import chunk_document
 from slurmsage.ingestion.indexer import index_chunks
 from slurmsage.ingestion.pipeline import load_documents
 from slurmsage.ingestion.sources import SLURM_DOC_URLS
+from slurmsage.observability import configure_trace_output
 from slurmsage.retrieval.hybrid import MODES, Retriever
 
 if TYPE_CHECKING:
@@ -38,6 +39,7 @@ def main(
     run_server: RunServer | None = None,
 ) -> int:
     args = _parser().parse_args(argv)
+    configure_trace_output(args.trace)
     settings = Settings(data_dir=args.data_dir, llm_model=args.llm_model)
     try:
         if args.command == "serve":
@@ -70,6 +72,12 @@ def main(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="slurmsage", description="RAG assistant for HPC users, grounded in SLURM docs."
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="write one JSON line per query to stderr: stage latencies (ms), "
+        "token counts and outcome",
     )
     parser.add_argument(
         "--data-dir",

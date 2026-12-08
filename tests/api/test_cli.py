@@ -1,4 +1,5 @@
 import io
+import json
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -305,6 +306,31 @@ def test_ask_prints_the_answer_and_only_the_cited_sources(tmp_path, embedder, ca
     assert "Sources:\n[1] Job Array Support > Overview" in out
     assert "https://slurm.schedmd.com/job_array.html#overview" in out
     assert "sbatch" not in out
+
+
+def test_ask_with_trace_writes_one_json_line_to_stderr(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    code = _run(["--trace", "ask", "job arrays", "-k", "1"], tmp_path, embedder)
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out.startswith("Use job arrays [1].")
+    [line] = captured.err.splitlines()
+    trace = json.loads(line)
+    assert trace["operation"] == "ask"
+    assert trace["question"] == "job arrays"
+    assert set(trace["stages_ms"]) == {"retrieval", "rerank", "generation"}
+
+
+def test_ask_without_trace_writes_nothing_to_stderr(tmp_path, embedder, capsys) -> None:
+    _run(["ingest"], tmp_path, embedder)
+    capsys.readouterr()
+
+    assert _run(["ask", "job arrays"], tmp_path, embedder) == 0
+
+    assert capsys.readouterr().err == ""
 
 
 def test_ask_warns_about_invented_citations(tmp_path, embedder, capsys) -> None:

@@ -8,6 +8,7 @@ import httpx
 from slurmsage.adapters.ollama_embedder import DEFAULT_BASE_URL
 from slurmsage.adapters.ollama_errors import OllamaUnavailableError
 from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
+from slurmsage.observability import record_tokens
 
 # 7B over 3B: on evals/answers.jsonl it cites sources in 50% of answers vs 14%
 # (see README). The 3B model often answers from memory, uncited.
@@ -43,7 +44,9 @@ class OllamaChat:
         except httpx.ConnectError as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
         response.raise_for_status()
-        return response.json()["message"]["content"].strip()
+        body = response.json()
+        _record_usage(body)
+        return body["message"]["content"].strip()
 
     def stream(self, system: str, user: str) -> Iterator[str]:
         """Yield the reply as Ollama writes it (one JSON object per line).
@@ -62,6 +65,7 @@ class OllamaChat:
                     if piece := message.get("message", {}).get("content"):
                         yield piece
                     if message.get("done"):
+                        _record_usage(message)
                         return
         except httpx.ConnectError as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
@@ -90,7 +94,9 @@ class OllamaChat:
         except httpx.ConnectError as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
         response.raise_for_status()
-        message = response.json()["message"]
+        body = response.json()
+        _record_usage(body)
+        message = body["message"]
         return ChatReply(
             content=(message.get("content") or "").strip(),
             tool_calls=tuple(_from_ollama(c) for c in message.get("tool_calls") or ()),
@@ -129,3 +135,8 @@ def _from_ollama(call: dict) -> ToolCall:
         except json.JSONDecodeError:
             arguments = {}
     return ToolCall(name=function["name"], arguments=arguments)
+
+
+def _record_usage(body: dict) -> None:
+    """Report Ollama's token counts (on the reply, or the final streamed line)."""
+    record_tokens(body.get("prompt_eval_count"), body.get("eval_count"))
