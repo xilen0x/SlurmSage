@@ -82,6 +82,30 @@ squeue -u $USER > jobs.txt && uv run slurmsage agent "Why is my job pending?" --
 uv run slurmsage agent "Is this script correct?" --input job.sh   # check a job script
 ```
 
+### Chat model: local Ollama or a hosted API
+
+By default the chat model runs locally on Ollama. To use a hosted,
+OpenAI-compatible API instead (OpenAI, OpenRouter, Groq, Together, or Ollama's
+own `/v1`), add the global option `--llm-provider openai` (before the command)
+and set two environment variables:
+
+```bash
+export OPENAI_BASE_URL=https://openrouter.ai/api/v1      # OpenRouter; omit for OpenAI
+export OPENAI_API_KEY=<your-key>                         # https://openrouter.ai/keys
+uv run slurmsage --llm-provider openai --llm-model "meta-llama/llama-3.1-8b-instruct:free" \
+  ask "How do I cancel a job?"
+```
+
+- `OPENAI_BASE_URL` defaults to `https://api.openai.com/v1`; point it at any
+  compatible server. The key is sent only as a bearer token and never printed.
+- `--llm-model` selects the hosted model (e.g. a `:free` OpenRouter model, or
+  OpenAI's `gpt-4o-mini`).
+- Cost: OpenRouter's `:free` models cost nothing (but are rate limited);
+  OpenAI's `gpt-4o-mini` costs a few cents per run.
+- Only the chat model becomes swappable. **Embeddings still run on Ollama**
+  (`nomic-embed-text`), so `slurmsage ingest` and retrieval always need a local
+  Ollama. Without `--llm-provider openai` the behaviour is exactly as before.
+
 ### Demo
 
 A real run on a 4-core CPU with the default settings:
