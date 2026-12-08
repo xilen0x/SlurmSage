@@ -1,6 +1,7 @@
 """Command-line entry point. Adapters are picked in `composition`."""
 
 import argparse
+import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -10,7 +11,13 @@ from slurmsage.adapters.fastembed_reranker import DEFAULT_RERANK_MODEL
 from slurmsage.adapters.ollama_llm import DEFAULT_CHAT_MODEL
 from slurmsage.agent.loop import run_agent
 from slurmsage.agent.tools import default_tools
-from slurmsage.api.composition import SERVICE_ERRORS, Services, Settings, default_services
+from slurmsage.api.composition import (
+    SERVICE_ERRORS,
+    Services,
+    Settings,
+    default_services,
+    ollama_url,
+)
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.generation.answerer import answer_question
@@ -18,6 +25,7 @@ from slurmsage.ingestion.chunker import chunk_document
 from slurmsage.ingestion.indexer import index_chunks
 from slurmsage.ingestion.pipeline import load_documents
 from slurmsage.ingestion.sources import SLURM_DOC_URLS
+from slurmsage.observability import configure_trace_output
 from slurmsage.retrieval.hybrid import MODES, Retriever
 
 if TYPE_CHECKING:
@@ -38,7 +46,10 @@ def main(
     run_server: RunServer | None = None,
 ) -> int:
     args = _parser().parse_args(argv)
-    settings = Settings(data_dir=args.data_dir, llm_model=args.llm_model)
+    configure_trace_output(args.trace)
+    settings = Settings(
+        data_dir=args.data_dir, llm_model=args.llm_model, ollama_url=ollama_url(os.environ)
+    )
     try:
         if args.command == "serve":
             return _serve(
@@ -70,6 +81,12 @@ def main(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="slurmsage", description="RAG assistant for HPC users, grounded in SLURM docs."
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="write one JSON line per query to stderr: stage latencies (ms), "
+        "token counts and outcome",
     )
     parser.add_argument(
         "--data-dir",

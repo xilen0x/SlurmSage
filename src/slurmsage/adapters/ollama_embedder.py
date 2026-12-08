@@ -4,7 +4,7 @@ from collections.abc import Sequence
 
 import httpx
 
-from slurmsage.adapters.ollama_errors import OllamaUnavailableError
+from slurmsage.adapters.ollama_errors import UNREACHABLE, OllamaUnavailableError, timeouts
 from slurmsage.domain.ports import Vector
 
 DEFAULT_BASE_URL = "http://localhost:11434"
@@ -31,7 +31,7 @@ class OllamaEmbedder:
         query_prefix: str = "search_query: ",
     ) -> None:
         self._model = model
-        self._client = client or httpx.Client(base_url=base_url, timeout=120.0)
+        self._client = client or httpx.Client(base_url=base_url, timeout=timeouts(120.0))
         self._batch_size = batch_size
         self._document_prefix = document_prefix
         self._query_prefix = query_prefix
@@ -52,7 +52,7 @@ class OllamaEmbedder:
         payload = {"model": self._model, "input": inputs, "truncate": False}
         try:
             response = self._client.post("/api/embed", json=payload)
-        except httpx.ConnectError as exc:
+        except UNREACHABLE as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
         response.raise_for_status()
 

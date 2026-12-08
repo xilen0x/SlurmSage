@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 from slurmsage.domain.models import ScoredChunk
 from slurmsage.domain.ports import ChunkStore, Embedder, Reranker
+from slurmsage.observability import record_stage
 
 RRF_K = 60  # standard constant from the original RRF paper (Cormack et al., 2009)
 MODES = ("dense", "keyword", "hybrid")
@@ -61,9 +62,12 @@ class Retriever:
 
     def retrieve(self, query: str, k: int) -> list[ScoredChunk]:
         if self._reranker is None:
-            return self._first_stage(query, k)
-        candidates = self._first_stage(query, max(k, self._candidates))
-        scores = self._reranker.score(query, [c.chunk.embedding_text for c in candidates])
+            with record_stage("retrieval"):
+                return self._first_stage(query, k)
+        with record_stage("retrieval"):
+            candidates = self._first_stage(query, max(k, self._candidates))
+        with record_stage("rerank"):
+            scores = self._reranker.score(query, [c.chunk.embedding_text for c in candidates])
         rescored = [ScoredChunk(c.chunk, score=s) for c, s in zip(candidates, scores, strict=True)]
         # sorted() is stable: ties keep the first-stage order.
         return sorted(rescored, key=lambda r: r.score, reverse=True)[:k]

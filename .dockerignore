@@ -1,0 +1,17 @@
+# Keep the build context small and free of local state and secrets.
+.git
+.github
+.venv
+.env
+.env.*
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.atl
+.impeccable
+data
+docs
+odd
+tests
+Dockerfile
+docker-compose.yml

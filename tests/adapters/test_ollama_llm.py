@@ -204,3 +204,21 @@ def test_chat_turns_unparseable_arguments_into_no_arguments() -> None:
     reply = _chat(handler).chat([ChatMessage("user", "hi")], [CHECK])
 
     assert reply.tool_calls == (ToolCall("explain_job", {}),)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda llm: llm.complete("s", "u"),
+        lambda llm: list(llm.stream("s", "u")),
+        lambda llm: llm.chat([ChatMessage("user", "hi")], []),
+    ],
+    ids=["complete", "stream", "chat"],
+)
+def test_unreachable_ollama_that_drops_packets_is_reported_as_unavailable(call) -> None:
+    # A firewalled or wrong OLLAMA_HOST times out instead of refusing.
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out")
+
+    with pytest.raises(OllamaUnavailableError, match="ollama pull qwen2.5-coder:7b"):
+        call(_chat(handler))

@@ -98,3 +98,12 @@ def test_unreachable_server_explains_how_to_fix_it() -> None:
 
     with pytest.raises(OllamaUnavailableError, match="ollama pull nomic-embed-text"):
         _embedder(handler).embed_query("hi")
+
+
+def test_server_that_drops_packets_is_reported_as_unavailable() -> None:
+    # A firewalled or wrong OLLAMA_HOST times out instead of refusing.
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("timed out")
+
+    with pytest.raises(OllamaUnavailableError, match="ollama pull nomic-embed-text"):
+        _embedder(handler).embed_query("hi")

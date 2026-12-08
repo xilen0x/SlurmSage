@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
 from slurmsage.domain.ports import ToolCallingLLM
+from slurmsage.observability import record_stage, traced
 
 DEFAULT_MAX_STEPS = 3
 
@@ -76,6 +77,15 @@ def run_agent(
     *,
     max_steps: int = DEFAULT_MAX_STEPS,
 ) -> AgentResult:
+    with traced("agent", question=request, outcome={"steps": None}) as trace:
+        result = _run_agent(request, llm, tools, max_steps)
+        trace.set(steps=[s.name for s in result.steps])
+        return result
+
+
+def _run_agent(
+    request: str, llm: ToolCallingLLM, tools: Sequence[Tool], max_steps: int
+) -> AgentResult:
     by_name = {t.spec.name: t for t in tools}
     specs = [t.spec for t in tools]
     messages = [ChatMessage("system", SYSTEM_PROMPT), ChatMessage("user", request)]
@@ -83,12 +93,15 @@ def run_agent(
 
     for turn in range(1, max_steps + 1):
         offered = specs if turn < max_steps else []
-        reply = _with_text_tool_call(llm.chat(messages, offered), {s.name for s in offered})
+        with record_stage("generation"):
+            reply = llm.chat(messages, offered)
+        reply = _with_text_tool_call(reply, {s.name for s in offered})
         if not reply.tool_calls:
             return AgentResult(text=_unless_echo(reply.content, steps), steps=tuple(steps))
         messages.append(ChatMessage("assistant", reply.content, tool_calls=reply.tool_calls))
         for call in reply.tool_calls:
-            output = _run(by_name, call.name, call.arguments)
+            with record_stage("tools"):
+                output = _run(by_name, call.name, call.arguments)
             steps.append(ToolRun(call.name, call.arguments, output))
             messages.append(ChatMessage("tool", output, tool_name=call.name))
 

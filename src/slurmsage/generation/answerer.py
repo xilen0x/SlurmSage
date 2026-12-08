@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from slurmsage.domain.models import Answer, ScoredChunk
 from slurmsage.domain.ports import LLM, StreamingLLM
 from slurmsage.generation.prompt import NOT_FOUND, Prompt, build_prompt
+from slurmsage.observability import QueryTrace, record_stage, traced
 
 __all__ = ["NOT_FOUND", "answer_question", "stream_answer"]
 
@@ -13,14 +14,21 @@ Retrieve = Callable[[str, int], list[ScoredChunk]]
 _CITATION = re.compile(r"\[(\d+)\]")
 
 
-def answer_question(question: str, retrieve: Retrieve, llm: LLM, k: int = 5) -> Answer:
-    results = retrieve(question, k)
-    if not results:
-        # Nothing to ground an answer on: do not let the model improvise.
-        return _NOTHING_RETRIEVED
+_OUTCOME = {"found": None, "retrieved": None, "cited": None, "invalid_citations": None}
 
-    prompt = build_prompt(question, results)
-    return _check(llm.complete(prompt.system, prompt.user), prompt)
+
+def answer_question(question: str, retrieve: Retrieve, llm: LLM, k: int = 5) -> Answer:
+    with traced("ask", question=question, k=k, outcome=_OUTCOME) as trace:
+        with record_stage("retrieval"):
+            results = retrieve(question, k)
+        if not results:
+            # Nothing to ground an answer on: do not let the model improvise.
+            return _traced(trace, _NOTHING_RETRIEVED)
+
+        prompt = build_prompt(question, results)
+        with record_stage("generation"):
+            reply = llm.complete(prompt.system, prompt.user)
+        return _traced(trace, _check(reply, prompt))
 
 
 def stream_answer(
@@ -32,20 +40,40 @@ def stream_answer(
     Citations can only be checked once the whole reply exists, so the pieces
     are provisional: the final `Answer` is the authoritative result.
     """
-    results = retrieve(question, k)
-    if not results:
-        yield _NOTHING_RETRIEVED
-        return
-
-    prompt = build_prompt(question, results)
-    pieces: list[str] = []
-    for piece in llm.stream(prompt.system, prompt.user):
-        pieces.append(piece)
-        yield piece
-    yield _check("".join(pieces).strip(), prompt)
+    with traced("ask_stream", question=question, k=k, outcome=_OUTCOME) as trace:
+        with record_stage("retrieval"):
+            results = retrieve(question, k)
+        if not results:
+            answer = _traced(trace, _NOTHING_RETRIEVED)
+        else:
+            prompt = build_prompt(question, results)
+            pieces: list[str] = []
+            # Time only the model, not the consumer handling each yielded piece.
+            stream = llm.stream(prompt.system, prompt.user)
+            while True:
+                with record_stage("generation"):
+                    piece = next(stream, None)
+                if piece is None:
+                    break
+                pieces.append(piece)
+                yield piece
+            answer = _traced(trace, _check("".join(pieces).strip(), prompt))
+    # Yielded after the trace is logged: consumers may stop pulling (and close
+    # this generator) as soon as they get the answer, which is not a cancel.
+    yield answer
 
 
 _NOTHING_RETRIEVED = Answer(text=NOT_FOUND, found=False, cited=(), retrieved=())
+
+
+def _traced(trace: QueryTrace, answer: Answer) -> Answer:
+    trace.set(
+        found=answer.found,
+        retrieved=len(answer.retrieved),
+        cited=len(answer.cited),
+        invalid_citations=len(answer.invalid_citations),
+    )
+    return answer
 
 
 def _check(text: str, prompt: Prompt) -> Answer:
