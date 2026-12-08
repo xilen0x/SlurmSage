@@ -1,0 +1,25 @@
+# Run SlurmSage in a container against the Ollama running on this machine.
+#
+#   ollama pull nomic-embed-text && ollama pull qwen2.5-coder:7b
+#   docker compose run --rm slurmsage ingest     # build the index (once)
+#   docker compose up                            # web UI on http://localhost:8000
+#
+# On Linux, Ollama must listen on an address the container can reach
+# (OLLAMA_HOST=0.0.0.0 for the Ollama service), not only 127.0.0.1.
+services:
+  slurmsage:
+    build: .
+    image: slurmsage
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      OLLAMA_HOST: ${OLLAMA_HOST:-host.docker.internal:11434}
+    extra_hosts:
+      # Docker Desktop defines this name; on Linux it maps to the host here.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Index, downloaded docs and reranker model survive container rebuilds.
+      - slurmsage-data:/app/data
+
+volumes:
+  slurmsage-data:
