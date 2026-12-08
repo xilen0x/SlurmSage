@@ -1,0 +1,690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SlurmSage — Tutorial</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body {
+    font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+    font-size: 11pt;
+    line-height: 1.5;
+    color: #1b2733;
+    margin: 0;
+  }
+
+  h1 { font-size: 26pt; margin: 0 0 6pt; color: #16222e; }
+  h2 { font-size: 17pt; margin: 0 0 10pt; color: #16222e; border-bottom: 2px solid #16222e; padding-bottom: 4pt; }
+  h3 { font-size: 13pt; margin: 16pt 0 6pt; color: #24323f; }
+  /* Never leave a heading alone at the bottom of a page. */
+  h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
+  p { margin: 0 0 8pt; }
+
+  a { color: #1d4e74; }
+
+  /* Each top-level part starts on a new page. */
+  .part { break-before: page; }
+  .part:first-of-type { break-before: auto; }
+
+  /* Cover */
+  .cover {
+    text-align: center;
+    padding-top: 40mm;
+  }
+  .cover .kind { font-size: 13pt; font-weight: 600; color: #2f6fd0; margin-top: 6pt; }
+  .cover .subtitle { font-size: 14pt; color: #42586b; margin-top: 4pt; }
+  .cover .meta { font-size: 10.5pt; color: #6b7c8c; margin-top: 30mm; }
+  .cover .badge {
+    display: inline-block;
+    margin-top: 14pt;
+    padding: 6pt 14pt;
+    background: #16222e;
+    color: #fff;
+    border-radius: 20px;
+    font-size: 11pt;
+  }
+
+  /* Table of contents */
+  .toc { break-after: page; }
+  .toc ol { margin: 0; padding-left: 20pt; }
+  .toc li { margin: 4pt 0; }
+
+  /* Numbered steps: one action per step */
+  ol.steps { padding-left: 20pt; }
+  ol.steps > li { margin: 6pt 0; }
+
+  /* Figures */
+  figure {
+    break-inside: avoid;
+    margin: 12pt 0;
+    text-align: center;
+  }
+  figure img {
+    max-width: 78%;
+    display: block;
+    margin: 0 auto;
+    border: 1px solid #b9c4cf;
+    border-radius: 4px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  figcaption {
+    font-size: 9.5pt;
+    color: #5a6b7a;
+    margin-top: 5pt;
+    font-style: italic;
+  }
+
+  /* Terminal-styled code blocks */
+  pre {
+    break-inside: avoid;
+    background: #16222e;
+    color: #e6edf3;
+    padding: 10pt 12pt;
+    border-radius: 5px;
+    font-family: "DejaVu Sans Mono", "Consolas", monospace;
+    font-size: 9pt;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: break-word;
+    margin: 8pt 0;
+  }
+  pre .prompt { color: #7fd1a8; }
+  pre .muted { color: #9fb0bf; }
+
+  code {
+    font-family: "DejaVu Sans Mono", "Consolas", monospace;
+    font-size: 9.5pt;
+    background: #eef2f6;
+    padding: 1px 4px;
+    border-radius: 3px;
+    color: #243b4e;
+  }
+
+  /* Callout boxes */
+  .note, .tip, .warn {
+    break-inside: avoid;
+    padding: 8pt 12pt;
+    border-radius: 4px;
+    margin: 10pt 0;
+    font-size: 10.5pt;
+  }
+  .note { background: #eef4fb; border-left: 4px solid #3f7cb8; }
+  .tip  { background: #eef7f0; border-left: 4px solid #3e9b5f; }
+  .warn { background: #fdf3ec; border-left: 4px solid #d98030; }
+
+  /* Tables */
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 10pt 0;
+    font-size: 10pt;
+    break-inside: avoid;
+  }
+  th, td {
+    border: 1px solid #c5d0db;
+    padding: 5pt 8pt;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: #eef2f6; }
+
+  .word { font-weight: bold; color: #16222e; }
+
+  .cheat td code { background: #f4f7fa; }
+</style>
+</head>
+<body>
+
+<!-- ============ COVER ============ -->
+<section class="cover">
+  <h1>SlurmSage</h1>
+  <div class="kind">A RAG system for SLURM and HPC users</div>
+  <div class="subtitle">Tutorial</div>
+  <p class="meta">
+    How to ask SlurmSage about SLURM jobs, check a job or a script,<br>
+    and run it on your own computer — with or without Docker.
+  </p>
+</section>
+
+<!-- ============ TABLE OF CONTENTS ============ -->
+<section class="toc" style="break-before: page;">
+  <h2>What is in this tutorial</h2>
+  <ol>
+    <li><a href="#part1">What SlurmSage is, and what RAG means</a></li>
+    <li><a href="#part2">Before you start: what you need</a></li>
+    <li><a href="#part3">Set up, option A: with Docker</a></li>
+    <li><a href="#part4">Set up, option B: without Docker, with uv</a></li>
+    <li><a href="#part5">Using the web page: ask a question</a></li>
+    <li><a href="#part6">Checking a job or a script in the web page</a></li>
+    <li><a href="#part7">Using the terminal</a></li>
+    <li><a href="#part8">Faster answers with a hosted model</a></li>
+    <li><a href="#part9">Troubleshooting</a></li>
+    <li><a href="#part10">Cheat sheet: every command on one page</a></li>
+  </ol>
+</section>
+
+<!-- ============ PART 1 ============ -->
+<section class="part" id="part1">
+  <h2>1. What SlurmSage is, and what RAG means</h2>
+
+  <p>
+    <span class="word">SLURM</span> is the program that many shared computers (clusters)
+    use to decide which jobs run and when. <span class="word">SlurmSage</span> is a helper
+    that answers your questions about SLURM — how to submit a job, how to cancel it, why it
+    is waiting — in plain words, using the official SLURM documentation.
+  </p>
+
+  <p>
+    Here is the important part. A normal chatbot answers from memory and can invent an
+    option that does not exist. SlurmSage does not do that. It first <em>looks up</em> the
+    answer in the real SLURM documentation, then writes the answer using only what it found,
+    and shows you the exact page it used. This "look it up first, then answer" idea has a
+    name: <span class="word">RAG</span>, which stands for <em>retrieval-augmented generation</em>.
+    That is the whole trick.
+  </p>
+
+  <figure>
+    <img src="images/how-it-works.png" alt="How SlurmSage answers a question, in four steps: you ask, it searches, the AI writes, you check.">
+    <figcaption>How an answer is built: you ask, SlurmSage searches the documentation, a language model writes the answer from what it found, and each [1] links back to the exact page.</figcaption>
+  </figure>
+
+  <p>
+    A <span class="word">language model</span> is the piece that writes sentences — the "AI"
+    part. SlurmSage uses one called <code>qwen2.5-coder:7b</code>. You do not need to
+    understand how it works; you only need to know it runs on your own computer, which is
+    why some answers take a minute or two.
+  </p>
+
+  <h3>What SlurmSage can do</h3>
+  <ul>
+    <li>Answer general SLURM questions, with a link to the page the answer came from.</li>
+    <li>Explain pasted job output (why a job is waiting) and check a job script for mistakes.</li>
+  </ul>
+
+  <h3>What SlurmSage cannot do</h3>
+  <table>
+    <tr><th>Limit</th><th>What it means for you</th></tr>
+    <tr><td>English only</td><td>Ask in English. A question in another language finds unrelated pages, and SlurmSage will say it could not find the information.</td></tr>
+    <tr><td>Generic SLURM only</td><td>It only knows the public SLURM documentation. Questions about <em>your</em> specific cluster (partition names, quotas, installed software) are refused, because that information is not in the public docs.</td></tr>
+    <tr><td>Slow on a plain CPU</td><td>Without a graphics card (GPU), the first word of an answer takes about 2–3 minutes and the full answer about 4. That is normal here.</td></tr>
+    <tr><td>It only sees what you paste</td><td>When you ask it to check a job, it cannot look at your cluster. It only knows the text you give it, and it checks a script's syntax, not whether a partition or GPU type really exists on your cluster.</td></tr>
+  </table>
+</section>
+
+<!-- ============ PART 2 ============ -->
+<section class="part" id="part2">
+  <h2>2. Before you start: what you need</h2>
+
+  <p>
+    SlurmSage needs one extra program on your computer called <span class="word">Ollama</span>.
+    Ollama is a small program that runs language models locally, on your own machine. You can
+    download it from <a href="https://ollama.com">https://ollama.com</a>.
+  </p>
+
+  <p>
+    Ollama needs two <span class="word">models</span> (the files the AI reads from). Download
+    them once with the two commands below. A <span class="word">terminal</span> is the text
+    window where you type commands; on Linux and macOS it is called "Terminal", on Windows
+    "PowerShell" or "Command Prompt".
+  </p>
+
+  <pre><span class="prompt">$</span> ollama pull nomic-embed-text
+<span class="prompt">$</span> ollama pull qwen2.5-coder:7b</pre>
+
+  <table>
+    <tr><th>Model</th><th>What it is for</th><th>Size to download</th></tr>
+    <tr><td><code>nomic-embed-text</code></td><td>Finds the relevant pages (the search part). Always needed.</td><td>about 270 MB</td></tr>
+    <tr><td><code>qwen2.5-coder:7b</code></td><td>Writes the answer (the default chat model).</td><td>about 4.7 GB</td></tr>
+  </table>
+
+  <div class="tip">
+    <strong>Short on memory or disk?</strong> You can use a smaller chat model,
+    <code>qwen2.5-coder:3b</code> (about 1.9 GB), by adding
+    <code>--llm-model qwen2.5-coder:3b</code> to a command. It is faster but cites its
+    sources far less often, so the default <code>7b</code> is recommended.
+  </div>
+
+  <p>
+    That is all you need before choosing a setup. Section 3 sets up SlurmSage with Docker;
+    section 4 sets it up without Docker. Pick one — you do not need both.
+  </p>
+</section>
+
+<!-- ============ PART 3 ============ -->
+<section class="part" id="part3">
+  <h2>3. Set up, option A: with Docker</h2>
+
+  <p>
+    <span class="word">Docker</span> is a program that runs software inside a sealed box
+    called a <em>container</em>, so you do not have to install SlurmSage's own pieces by
+    hand. Ollama stays <em>outside</em> the box, on your computer, because the models are
+    large and use your machine's processor. Follow these steps in a terminal, inside the
+    SlurmSage project folder.
+  </p>
+
+  <ol class="steps">
+    <li>Make sure the two models are downloaded (from section 2):
+      <pre><span class="prompt">$</span> ollama pull nomic-embed-text && ollama pull qwen2.5-coder:7b</pre>
+    </li>
+    <li>Build the container image:
+      <pre><span class="prompt">$</span> docker compose build</pre>
+    </li>
+    <li>Build the search index once. This downloads and prepares the SLURM pages and takes
+      several minutes:
+      <pre><span class="prompt">$</span> docker compose run --rm slurmsage ingest</pre>
+    </li>
+    <li>Start the web page and keep it running:
+      <pre><span class="prompt">$</span> docker compose up</pre>
+      The web page is now at <a href="http://localhost:8000">http://localhost:8000</a>.
+      Go to section 5 to use it. To stop, press <code>Ctrl+C</code> in this terminal.
+    </li>
+  </ol>
+
+  <div class="note">
+    <strong>"docker: unknown command: docker compose"?</strong> The Compose v2 plugin is not
+    installed. Install it (on Ubuntu: <code>sudo apt install docker-compose-v2</code>), or, if you
+    have the older Compose v1, write <code>docker-compose</code> with a hyphen instead
+    (for example <code>docker-compose build</code>). Everything else is the same.
+  </div>
+
+  <h3>If the container cannot reach Ollama (Linux)</h3>
+  <p>
+    On Linux, Ollama listens only on <code>127.0.0.1</code> by default, and a container
+    cannot reach that. You have two choices.
+  </p>
+
+  <p><strong>Choice 1 — let Ollama listen on all addresses:</strong></p>
+  <pre><span class="prompt">$</span> sudo systemctl edit ollama        <span class="muted"># add: [Service] Environment="OLLAMA_HOST=0.0.0.0"</span>
+<span class="prompt">$</span> sudo systemctl restart ollama</pre>
+
+  <p><strong>Choice 2 — share the host network</strong> and keep Ollama unchanged (this also
+    lets you reuse a local <code>data/</code> folder that already has an index):</p>
+  <pre><span class="prompt">$</span> docker build -t slurmsage .
+<span class="prompt">$</span> docker run --rm --network host -e OLLAMA_HOST=127.0.0.1:11434 \
+    -v "$PWD/data:/app/data" slurmsage --trace serve --host 127.0.0.1</pre>
+
+  <div class="warn">
+    <strong>Still blocked by the firewall (UFW)?</strong> If Ollama listens on
+    <code>0.0.0.0</code> and the container still cannot reach it, your firewall is dropping
+    the connection. Allow only the Docker networks to reach Ollama's port:
+    <pre><span class="prompt">$</span> sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp comment 'Docker -&gt; Ollama'</pre>
+  </div>
+</section>
+
+<!-- ============ PART 4 ============ -->
+<section class="part" id="part4">
+  <h2>4. Set up, option B: without Docker, with uv</h2>
+
+  <p>
+    If you prefer not to use Docker, you can run SlurmSage directly with a tool called
+    <span class="word">uv</span>. uv is a program that installs the Python parts of SlurmSage
+    for you. Install it from
+    <a href="https://docs.astral.sh/uv/">https://docs.astral.sh/uv/</a>. You also need Ollama
+    and the two models from section 2.
+  </p>
+
+  <ol class="steps">
+    <li>Install SlurmSage's dependencies (run this inside the project folder):
+      <pre><span class="prompt">$</span> uv sync</pre>
+    </li>
+    <li>Build the search index once. The first run prepares about 2,000 pieces of text and
+      takes several minutes:
+      <pre><span class="prompt">$</span> uv run slurmsage ingest</pre>
+    </li>
+    <li>Start the web page:
+      <pre><span class="prompt">$</span> uv run slurmsage serve</pre>
+      It opens the web page on <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a>.
+      Go to section 5. To stop, press <code>Ctrl+C</code>.
+    </li>
+  </ol>
+
+  <div class="tip">
+    <code>uv run slurmsage</code> is also how you run every command from the terminal
+    (section 7), such as asking a question without opening the web page.
+  </div>
+</section>
+
+<!-- ============ PART 5 ============ -->
+<section class="part" id="part5">
+  <h2>5. Using the web page: ask a question</h2>
+
+  <p>
+    With the server running (section 3 or 4), open your web browser and go to
+    <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a> (with Docker you can also use
+    <a href="http://localhost:8000">http://localhost:8000</a>). You will see this page.
+  </p>
+
+  <figure>
+    <img src="images/01-home.png" alt="The SlurmSage home page, in Ask mode, with an empty question box.">
+    <figcaption>The home page. The <strong>Ask</strong> button is selected. Type your question in the box and press <strong>Ask</strong>.</figcaption>
+  </figure>
+
+  <ol class="steps">
+    <li>Make sure the <strong>Ask</strong> button (top left) is selected.</li>
+    <li>Click in the box and type a question in English, for example
+      <em>How do I cancel a job?</em></li>
+    <li>Press the big <strong>Ask</strong> button.</li>
+    <li>Wait. On a plain CPU the first words take about 2–3 minutes. While it thinks, it
+      shows <em>Writing the answer…</em> and the answer appears word by word.</li>
+  </ol>
+
+  <figure>
+    <img src="images/02-ask-waiting.png" alt="The answer streaming in, with the message 'Writing the answer...'.">
+    <figcaption>While the model writes, you see <em>Writing the answer…</em> and the text builds up gradually. This is normal; let it finish.</figcaption>
+  </figure>
+
+  <h3>How to read the answer</h3>
+
+  <figure>
+    <img src="images/04-ask-sources.png" alt="A finished answer with a [1] citation and a Sources list showing 'scancel > NOTES'.">
+    <figcaption>A finished answer. The small <strong>[1]</strong> inside the text points to entry 1 under <strong>Sources</strong>, which links to the exact SLURM page used.</figcaption>
+  </figure>
+
+  <ul>
+    <li>The small numbers in brackets, like <code>[1]</code>, are
+      <span class="word">citations</span>. Each one points to an entry in the
+      <strong>Sources</strong> list below the answer.</li>
+    <li>Under <strong>Sources</strong>, each line (for example <em>scancel &gt; NOTES</em>) is
+      a link to the exact page of the official SLURM documentation the answer came from.
+      Click it to read the original.</li>
+    <li>A <span class="word">warning</span> appears if an answer cites no sources (it may
+      come from the model's own memory) or cites a source that does not exist. Treat a
+      warned answer with care.</li>
+    <li>If the documentation does not contain the answer, SlurmSage says so (for example
+      <em>I could not find…</em>) instead of guessing. That is a feature, not a failure: it
+      means the answer is not in the public SLURM docs, which is the honest result for a
+      cluster-specific question.</li>
+  </ul>
+</section>
+
+<!-- ============ PART 6 ============ -->
+<section class="part" id="part6">
+  <h2>6. Checking a job or a script in the web page</h2>
+
+  <p>
+    The same web page can also look at <em>your</em> job output or a job script and tell you
+    what is wrong. This part is called the <span class="word">agent</span>. It is
+    <em>offline</em>: it never connects to your cluster and never runs any command. It only
+    reads the text you paste.
+  </p>
+
+  <ol class="steps">
+    <li>Click the <strong>Check my job or script</strong> button at the top.</li>
+    <li>Paste into the box one of these:
+      <ul>
+        <li>the output of <code>squeue</code> or <code>scontrol show job</code> (to ask why a job is waiting), or</li>
+        <li>a complete job script (to check it for mistakes).</li>
+      </ul>
+    </li>
+    <li>In the question line, type what you want, for example <em>Why is my job not running?</em></li>
+    <li>Press the <strong>Check</strong> button.</li>
+  </ol>
+
+  <figure>
+    <img src="images/05-agent-form.png" alt="Check mode, with a squeue row pasted in the box: job 4242 in the gpu partition, state PD, reason (Resources).">
+    <figcaption>Check mode. Here one line of <code>squeue</code> output is pasted: job 4242 is pending (<code>PD</code>) with the reason <code>(Resources)</code>.</figcaption>
+  </figure>
+
+  <ol class="steps" start="5">
+    <li>Wait. The agent does not show words one by one; instead it shows a
+      <strong>Working…</strong> line that counts the seconds. On a CPU this takes about 1–2 minutes.</li>
+  </ol>
+
+  <figure>
+    <img src="images/06-agent-working.png" alt="The Working... indicator counting seconds, with the Check button greyed out.">
+    <figcaption>The <strong>Working…</strong> line counts the seconds while the agent thinks. The Check button is greyed out until it finishes.</figcaption>
+  </figure>
+
+  <ol class="steps" start="6">
+    <li>Read the answer. Below it, click <strong>How it got there</strong> to see exactly
+      what the agent did.</li>
+  </ol>
+
+  <figure>
+    <img src="images/07-agent-answer.png" alt="The agent's answer explaining the pending job, with a 'How it got there' section showing the explain_job tool.">
+    <figcaption>The answer explains why the job is pending. The <strong>How it got there</strong> list shows the tool it used (<code>explain_job</code>), the exact text it received, and the exact text that tool returned.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="images/08-agent-steps.png" alt="The explain_job step showing its input and output, followed by the Sources links.">
+    <figcaption>The same step, with the tool's input and output, followed by <strong>Sources</strong>. These source links come from the tool itself, so they are always shown, even if the written answer leaves them out.</figcaption>
+  </figure>
+
+  <div class="note">
+    <strong>Why "How it got there" matters.</strong> The tools are exact and give the same
+    result for the same text. The model only decides which tool to use and writes the answer
+    from its output, and it may word a detail wrong. When in doubt, read the tool's own
+    output shown under <strong>How it got there</strong>.
+  </div>
+</section>
+
+<!-- ============ PART 7 ============ -->
+<section class="part" id="part7">
+  <h2>7. Using the terminal</h2>
+
+  <p>
+    You do not have to use the web page. Every action is also a command you can type in a
+    terminal. Below are the three main ones, with their real output. (These examples use
+    <code>uv run</code>, the no-Docker way from section 4.)
+  </p>
+
+  <h3>Ask a question</h3>
+  <pre><span class="prompt">$</span> uv run slurmsage ask "How do I cancel a job?"
+To cancel a job, invoke `scancel` without the `--signal` option. This will send a SIGCONT to all steps to eventually wake them up, followed by a SIGTERM, wait for the KillWait duration defined in the `slurm.conf` file, and finally send a SIGKILL if they have not terminated. This gives time for the running job/step(s) to clean up. [1]
+
+Sources:
+[1] scancel &gt; NOTES
+    https://slurm.schedmd.com/scancel.html#SECTION_NOTES</pre>
+
+  <h3>Search: see which pages were found</h3>
+  <p>
+    <code>search</code> shows the pages retrieval found, without writing an answer. It is
+    useful to see what SlurmSage is reading. The number in brackets is a relevance score.
+  </p>
+  <pre><span class="prompt">$</span> uv run slurmsage search "how to use job arrays" -k 3
+1. [7.508] Job Array Support &gt; Overview
+   https://slurm.schedmd.com/job_array.html#overview
+   Job arrays offer a mechanism for submitting and managing collections of similar jobs quickly and easily, useful for repetitive workloads that follow a common job pattern. <span class="muted">…</span>
+
+2. [7.370] Job Array Support &gt; Scancel Command Use
+   https://slurm.schedmd.com/job_array.html#scancel
+   If the job ID of a job array is specified as input to the scancel command then all elements of that job array will be signaled. <span class="muted">…</span>
+
+3. [7.328] sbatch &gt; OPTIONS &gt; -a, --array=&lt;indexes&gt;
+   https://slurm.schedmd.com/sbatch.html#OPT_array
+   Submit a job array, multiple jobs to be executed with identical parameters. <span class="muted">…</span></pre>
+
+  <h3>Agent: explain pasted output, with <code>--input</code></h3>
+  <p>
+    The <code>--input FILE</code> option adds the text of a file to your request. First save
+    your job output to a file. Here is the file <code>squeue.txt</code> used below:
+  </p>
+  <pre><span class="muted"># squeue.txt</span>
+JOBID PARTITION   NAME USER ST   TIME NODES NODELIST(REASON)
+4242      gpu  train  ana PD   0:00     2 (Resources)</pre>
+  <p>Then ask the agent about it:</p>
+  <pre><span class="prompt">$</span> uv run slurmsage agent "Why is my job not running?" --input squeue.txt
+Your job is pending because it is waiting for resources to become available. This could be due to insufficient resources, such as GPUs, being available in the `gpu` partition. You can check the status of available resources using the `sinfo` command.
+
+Sources:
+  https://slurm.schedmd.com/squeue.html#SECTION_JOB-STATE-CODES
+  https://slurm.schedmd.com/squeue.html#SECTION_JOB-REASON-CODES
+
+Tools used: explain_job</pre>
+
+  <h3>Agent: check a job script</h3>
+  <p>Here is the script <code>job.sh</code>, which has two mistakes on purpose:</p>
+  <pre><span class="muted"># job.sh</span>
+#!/bin/bash
+#SBATCH --job-name=train
+#SBATCH --time=2h
+#SBATCH --memory=8G
+module load python
+python train.py</pre>
+  <p>Ask the agent to check it:</p>
+  <pre><span class="prompt">$</span> uv run slurmsage agent "Is this script correct?" --input job.sh
+Here is the corrected script:
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=train
+#SBATCH --time=2:00:00
+#SBATCH --mem=8G
+module load python
+python train.py
+```
+
+Explanation:
+- `--time=2h` was changed to `--time=2:00:00` to match the required format.
+- `--memory=8G` was changed to `--mem=8G` as `--memory` is not a valid option.
+
+Sources:
+  https://slurm.schedmd.com/sbatch.html#OPT_time
+  https://slurm.schedmd.com/sbatch.html#SECTION_OPTIONS
+
+Tools used: check_job_script</pre>
+
+  <h3 style="break-before: page;">Useful options</h3>
+  <p>
+    You can add these to <code>ask</code>, <code>search</code> or (for the first two)
+    <code>agent</code>:
+  </p>
+  <table>
+    <tr><th>Option</th><th>What it does</th></tr>
+    <tr><td><code>-k K</code></td><td>How many passages are given to the model (default: 5).</td></tr>
+    <tr><td><code>--mode dense | keyword | hybrid</code></td><td>Which search method to use: <code>dense</code> (meaning-based), <code>keyword</code> (word-based), or <code>hybrid</code> (both; the default).</td></tr>
+    <tr><td><code>--no-rerank</code></td><td>Skips the extra re-ranking step. Faster, a little less accurate. (Re-ranking is on by default.)</td></tr>
+    <tr><td><code>--llm-model NAME</code></td><td>A global option (put it before the command) to choose the chat model, e.g. <code>--llm-model qwen2.5-coder:3b</code>.</td></tr>
+  </table>
+  <div class="tip">
+    For a faster, less accurate search, combine them:
+    <code>uv run slurmsage ask "…" --mode dense --no-rerank</code>.
+  </div>
+</section>
+
+<!-- ============ PART 8 ============ -->
+<section class="part" id="part8">
+  <h2>8. Faster answers with a hosted model</h2>
+
+  <p>
+    By default the chat model runs on your own computer, which is slow without a graphics
+    card. If you want faster answers, you can send only the writing step to a hosted service
+    over the internet (OpenAI, OpenRouter, and others that use the same format). The search
+    part still runs locally on Ollama, so you still need Ollama and the index.
+  </p>
+
+  <p>You turn this on with the global option <code>--llm-provider openai</code> and two
+    settings:</p>
+  <pre><span class="prompt">$</span> export OPENAI_BASE_URL=https://openrouter.ai/api/v1      <span class="muted"># OpenRouter; omit for OpenAI</span>
+<span class="prompt">$</span> export OPENAI_API_KEY=&lt;your-key&gt;                         <span class="muted"># https://openrouter.ai/keys</span>
+<span class="prompt">$</span> uv run slurmsage --llm-provider openai --llm-model "nvidia/nemotron-3.5-lightning:free" \
+    ask "How do I cancel a job?"</pre>
+
+  <ul>
+    <li><code>OPENAI_BASE_URL</code> is the address of the service. It defaults to
+      <code>https://api.openai.com/v1</code>; set it to point at another compatible server.</li>
+    <li><code>OPENAI_API_KEY</code> is your personal key for that service.</li>
+    <li><code>--llm-model</code> chooses the hosted model, for example a <code>:free</code>
+      OpenRouter model, or OpenAI's <code>gpt-4o-mini</code>.</li>
+    <li><strong>Cost:</strong> OpenRouter's <code>:free</code> models cost nothing but are
+      rate limited (they refuse if you ask too fast). OpenAI's <code>gpt-4o-mini</code> costs
+      a few cents per run.</li>
+  </ul>
+
+  <div class="warn">
+    <strong>Keep your key secret.</strong> Never paste the key into any file of the project.
+    Type it into the terminal instead, with a command that does not show it on screen:
+    <pre><span class="prompt">$</span> read -rs OPENAI_API_KEY &amp;&amp; export OPENAI_API_KEY</pre>
+    The key is sent only as a bearer token and is never printed by SlurmSage.
+  </div>
+</section>
+
+<!-- ============ PART 9 ============ -->
+<section class="part" id="part9">
+  <h2>9. Troubleshooting</h2>
+
+  <table>
+    <tr><th>What you see</th><th>What it means / what to do</th></tr>
+    <tr>
+      <td><code>error: Cannot reach Ollama…</code> (fails after about 5 seconds)</td>
+      <td>Ollama is not running or cannot be reached. Start Ollama. With Docker on Linux, let it listen on all addresses or use <code>--network host</code> (see section 3).</td>
+    </tr>
+    <tr>
+      <td>Answers fail, or <code>/health</code> shows <code>{"ready":false,"chunks":0}</code> (error 503)</td>
+      <td>The search index was never built. Run <code>uv run slurmsage ingest</code> (or <code>docker compose run --rm slurmsage ingest</code>) once, then try again.</td>
+    </tr>
+    <tr>
+      <td><code>docker: unknown command: docker compose</code></td>
+      <td>The Docker Compose v2 plugin is not installed. Use <code>docker-compose</code> (with a hyphen) if you have the older Compose v1, or install the plugin (on Ubuntu: <code>sudo apt install docker-compose-v2</code>).</td>
+    </tr>
+    <tr>
+      <td><code>error: Rate limited (HTTP 429) by the OpenAI-compatible server. Free models are rate limited; wait a moment and retry.</code></td>
+      <td>Free hosted models are shared by many people and are often busy. Wait a minute and try again, try another <code>:free</code> model, or use a paid one.</td>
+    </tr>
+    <tr>
+      <td><code>error: OPENAI_API_KEY is not set. Export it in your environment, …</code></td>
+      <td>You asked for the hosted provider without a key. Set it first (section 8): <code>read -rs OPENAI_API_KEY &amp;&amp; export OPENAI_API_KEY</code>.</td>
+    </tr>
+    <tr>
+      <td>Answers are very slow</td>
+      <td>Normal on a plain CPU: 2–3 minutes to the first word, about 4 for a full answer. Use a smaller model (<code>qwen2.5-coder:3b</code>), a hosted model (section 8), or a machine with a GPU.</td>
+    </tr>
+  </table>
+</section>
+
+<!-- ============ PART 10 ============ -->
+<section class="part" id="part10">
+  <h2>10. Cheat sheet: every command on one page</h2>
+
+  <h3>One-time setup</h3>
+  <table class="cheat">
+    <tr><td><code>ollama pull nomic-embed-text</code></td><td>Download the search model (once).</td></tr>
+    <tr><td><code>ollama pull qwen2.5-coder:7b</code></td><td>Download the chat model (once).</td></tr>
+  </table>
+
+  <h3>With Docker</h3>
+  <table class="cheat">
+    <tr><td><code>docker compose build</code></td><td>Build the container.</td></tr>
+    <tr><td><code>docker compose run --rm slurmsage ingest</code></td><td>Build the index (once, several minutes).</td></tr>
+    <tr><td><code>docker compose up</code></td><td>Start the web page on <code>http://localhost:8000</code>.</td></tr>
+  </table>
+
+  <h3>Without Docker (uv)</h3>
+  <table class="cheat">
+    <tr><td><code>uv sync</code></td><td>Install SlurmSage.</td></tr>
+    <tr><td><code>uv run slurmsage ingest</code></td><td>Build the index (once, several minutes).</td></tr>
+    <tr><td><code>uv run slurmsage serve</code></td><td>Start the web page on <code>http://127.0.0.1:8000</code>.</td></tr>
+  </table>
+
+  <h3>Everyday use (terminal)</h3>
+  <table class="cheat">
+    <tr><td><code>uv run slurmsage ask "How do I cancel a job?"</code></td><td>Ask a question with cited sources.</td></tr>
+    <tr><td><code>uv run slurmsage search "how to use job arrays" -k 3</code></td><td>See which pages were found.</td></tr>
+    <tr><td><code>uv run slurmsage agent "Why is my job not running?" --input squeue.txt</code></td><td>Explain pasted job output.</td></tr>
+    <tr><td><code>uv run slurmsage agent "Is this script correct?" --input job.sh</code></td><td>Check a job script.</td></tr>
+    <tr><td><code>uv run slurmsage ask "…" --mode dense --no-rerank</code></td><td>Faster, less accurate search.</td></tr>
+  </table>
+
+  <h3>Faster answers with a hosted model</h3>
+  <table class="cheat">
+    <tr><td><code>export OPENAI_BASE_URL=https://openrouter.ai/api/v1</code></td><td>Point at the service (omit for OpenAI).</td></tr>
+    <tr><td><code>read -rs OPENAI_API_KEY &amp;&amp; export OPENAI_API_KEY</code></td><td>Set your key without showing it.</td></tr>
+    <tr><td><code>uv run slurmsage --llm-provider openai --llm-model "…:free" ask "…"</code></td><td>Ask using the hosted model.</td></tr>
+  </table>
+
+  <p style="margin-top:18pt; color:#5a6b7a; font-size:10pt;">
+    Every command, message and number in this tutorial comes from SlurmSage's own README,
+    its <code>--help</code> text, its Docker files, or real runs on a CPU. Nothing here was
+    invented.
+  </p>
+
+  <h3>Source code</h3>
+  <p>SlurmSage is open source. Code, issues and updates:
+    <a href="https://github.com/xilen0x/SlurmSage">https://github.com/xilen0x/SlurmSage</a></p>
+</section>
+
+</body>
+</html>
