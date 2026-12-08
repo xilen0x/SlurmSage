@@ -428,3 +428,11 @@ def test_hidden_elements_stay_hidden_whatever_their_display(tmp_path) -> None:  
     client, _ = _serve(tmp_path)
 
     assert "[hidden] { display: none !important; }" in client.get("/").text
+
+
+def test_agent_sources_span_the_whole_source_row(tmp_path) -> None:  # S6
+    # Source rows are a grid with a narrow [n] column; agent sources have no
+    # number, so their link must span both columns or it is squeezed to ~32px.
+    client, _ = _serve(tmp_path)
+
+    assert "#agent-sources a { grid-column: 1 / -1;" in client.get("/").text

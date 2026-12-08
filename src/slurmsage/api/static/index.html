@@ -158,6 +158,8 @@
     align-items: start;
   }
   [hidden] { display: none !important; }
+  /* Agent sources have no [n] number: span the number column too. */
+  #agent-sources a { grid-column: 1 / -1; overflow-wrap: anywhere; }
   .answer { max-width: 70ch; white-space: pre-wrap; }
   .answer.writing::after {
     content: "";
