@@ -6,7 +6,7 @@ from collections.abc import Iterator, Sequence
 import httpx
 
 from slurmsage.adapters.ollama_embedder import DEFAULT_BASE_URL
-from slurmsage.adapters.ollama_errors import OllamaUnavailableError
+from slurmsage.adapters.ollama_errors import UNREACHABLE, OllamaUnavailableError, timeouts
 from slurmsage.domain.models import ChatMessage, ChatReply, ToolCall, ToolSpec
 from slurmsage.observability import record_tokens
 
@@ -35,13 +35,13 @@ class OllamaChat:
     ) -> None:
         self._model = model
         # Generation on CPU can take minutes for long answers.
-        self._client = client or httpx.Client(base_url=base_url, timeout=600.0)
+        self._client = client or httpx.Client(base_url=base_url, timeout=timeouts(600.0))
         self._options = {"num_ctx": num_ctx, "temperature": temperature}
 
     def complete(self, system: str, user: str) -> str:
         try:
             response = self._client.post("/api/chat", json=self._payload(system, user, False))
-        except httpx.ConnectError as exc:
+        except UNREACHABLE as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
         response.raise_for_status()
         body = response.json()
@@ -67,7 +67,7 @@ class OllamaChat:
                     if message.get("done"):
                         _record_usage(message)
                         return
-        except httpx.ConnectError as exc:
+        except UNREACHABLE as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
 
     def chat(self, messages: Sequence[ChatMessage], tools: Sequence[ToolSpec]) -> ChatReply:
@@ -91,7 +91,7 @@ class OllamaChat:
         }
         try:
             response = self._client.post("/api/chat", json=payload)
-        except httpx.ConnectError as exc:
+        except UNREACHABLE as exc:
             raise OllamaUnavailableError.for_model(self._model) from exc
         response.raise_for_status()
         body = response.json()
