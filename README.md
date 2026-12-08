@@ -346,6 +346,15 @@ docker run --rm --network host -e OLLAMA_HOST=127.0.0.1:11434 \
 If Ollama cannot be reached, commands fail after about 5 seconds with
 `error: Cannot reach Ollama...` instead of hanging.
 
+**Firewall (UFW).** If Ollama listens on `0.0.0.0` and the container still
+cannot reach it, the firewall is dropping the connection. Allow only the Docker
+networks to reach Ollama's port, which also keeps it closed to the rest of your
+network:
+
+```bash
+sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp comment 'Docker -> Ollama'
+```
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and, to run ingestion and queries,
@@ -410,7 +419,6 @@ push to `main` and every pull request.
 - [x] CI (lint and tests) and per-query traces (latency per stage, tokens)
 - [x] Docker image (Ollama stays on the host)
 - [ ] Agent in the web UI, and an evaluation set for its tool choices
-- [ ] Questions in Spanish and other languages
 - [ ] Lower latency on CPU
 
 ## Data sources
