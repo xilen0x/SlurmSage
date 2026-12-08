@@ -2,10 +2,12 @@
 #
 #   ollama pull nomic-embed-text && ollama pull qwen2.5-coder:7b
 #   docker compose run --rm slurmsage ingest     # build the index (once)
+#   (Compose v1: docker-compose instead of docker compose)
 #   docker compose up                            # web UI on http://localhost:8000
 #
 # On Linux, Ollama must listen on an address the container can reach
-# (OLLAMA_HOST=0.0.0.0 for the Ollama service), not only 127.0.0.1.
+# (OLLAMA_HOST=0.0.0.0 for the Ollama service), not only 127.0.0.1; or use
+# --network host instead (see the README, section Docker).
 services:
   slurmsage:
     build: .

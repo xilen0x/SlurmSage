@@ -305,6 +305,47 @@ warns on stderr when an answer cites no sources (it may come from the model's ow
 memory) or cites sources that do not exist. On a 4-core CPU without GPU an answer
 takes ~2.5 min with the default 7B model (~1 min with 3B).
 
+## Docker
+
+The image (~360 MB) holds the CLI, the HTTP API and the web UI. Ollama is not in
+it: it runs on the host, where the models (~5 GB) and the CPU/GPU are, and the
+container reaches it through `OLLAMA_HOST`. The index, the downloaded pages and
+the reranker model live in a volume mounted at `/app/data`.
+
+```bash
+ollama pull nomic-embed-text && ollama pull qwen2.5-coder:7b
+docker compose build
+docker compose run --rm slurmsage ingest    # build the index once (several minutes)
+docker compose up                           # web UI on http://localhost:8000
+```
+
+(`docker-compose` with a hyphen works the same with Compose v1.)
+
+The container runs `--trace serve`, so `docker compose logs` shows one
+[trace](#observability) line per query. Any other command runs the same way, e.g.
+`docker compose run --rm slurmsage ask "How do I cancel a job?"`.
+
+**Reaching Ollama on Linux.** Compose maps `host.docker.internal` to the host,
+but Ollama listens only on `127.0.0.1` by default, which a container cannot
+reach. Either make Ollama listen on all interfaces:
+
+```bash
+sudo systemctl edit ollama        # add: [Service] Environment="OLLAMA_HOST=0.0.0.0"
+sudo systemctl restart ollama
+```
+
+or share the host network and keep Ollama as it is (also lets you reuse a local
+`data/` with an index already built):
+
+```bash
+docker build -t slurmsage .
+docker run --rm --network host -e OLLAMA_HOST=127.0.0.1:11434 \
+  -v "$PWD/data:/app/data" slurmsage --trace serve --host 127.0.0.1
+```
+
+If Ollama cannot be reached, commands fail after about 5 seconds with
+`error: Cannot reach Ollama...` instead of hanging.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and, to run ingestion and queries,
@@ -367,7 +408,7 @@ push to `main` and every pull request.
 - [x] HTTP API, streaming and web UI
 - [x] Offline agent: explain pasted job output, check and draft job scripts (CLI and API)
 - [x] CI (lint and tests) and per-query traces (latency per stage, tokens)
-- [ ] Docker image
+- [x] Docker image (Ollama stays on the host)
 - [ ] Agent in the web UI, and an evaluation set for its tool choices
 - [ ] Questions in Spanish and other languages
 - [ ] Lower latency on CPU
