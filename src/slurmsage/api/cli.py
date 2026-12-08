@@ -19,6 +19,7 @@ from slurmsage.api.composition import (
     ollama_url,
     openai_config,
 )
+from slurmsage.evaluation.agent import AgentCaseResult, evaluate_agent, load_agent_cases
 from slurmsage.evaluation.answers import AnswerCaseResult, evaluate_answers, load_answer_cases
 from slurmsage.evaluation.retrieval import evaluate, load_cases
 from slurmsage.generation.answerer import answer_question
@@ -75,6 +76,8 @@ def main(
             return _eval(services, retriever, args.cases, args.k)
         if args.command == "eval-answers":
             return _eval_answers(services, retriever, settings, args.cases, args.k)
+        if args.command == "eval-agent":
+            return _eval_agent(services, retriever, settings, args.cases)
         if args.command == "ask":
             return _ask(services, retriever, args.question, args.k)
         if args.command == "agent":
@@ -147,6 +150,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     answers.add_argument("-k", type=int, default=5, help="chunks given to the model (default: 5)")
     _add_mode_option(answers)
+    eval_agent = commands.add_parser(
+        "eval-agent",
+        help="measure the offline agent (tool choice, key facts, echoes, latency)",
+    )
+    eval_agent.add_argument(
+        "--cases",
+        type=Path,
+        default=Path("evals/agent.jsonl"),
+        help="JSONL file with reference cases (default: evals/agent.jsonl)",
+    )
+    _add_mode_option(eval_agent)
     agent = commands.add_parser(
         "agent",
         help="explain pasted squeue/scontrol output, check or draft job scripts (offline agent)",
@@ -299,6 +313,38 @@ def _eval_answers(
         f"\npass: {report.pass_rate:.2f}  grounded: {report.grounded_rate:.2f}"
         f"  correct: {report.correct_rate:.2f}  over-refusal: {report.over_refusal_rate:.2f}"
         f"  refusal: {report.refusal_rate:.2f}  avg: {report.mean_seconds:.0f}s"
+        f"  ({len(report.results)} cases)  model={settings.llm_model} mode={retriever.label}"
+    )
+    return 0
+
+
+def _eval_agent(
+    services: Services, retriever: Retriever, settings: Settings, cases_path: Path
+) -> int:
+    if _index_is_empty(services):
+        return 1
+    cases = load_agent_cases(cases_path)
+    width = max(len(c.case_id) for c in cases)
+    tools = default_tools(retriever.retrieve)
+
+    def show(result: AgentCaseResult) -> None:
+        status = "PASS" if result.passed else "FAIL"
+        reason = f"  {result.failure}" if result.failure else ""
+        echo = "  echo" if result.echo else ""
+        print(
+            f"{status}  {result.case.case_id.ljust(width)}{reason}{echo}  ({result.seconds:.0f}s)",
+            flush=True,
+        )
+
+    report = evaluate_agent(
+        cases,
+        lambda request: run_agent(request, services.llm, tools),
+        on_result=show,
+    )
+    print(
+        f"\npass: {report.pass_rate:.2f}  tool: {report.tool_rate:.2f}"
+        f"  facts: {report.facts_rate:.2f}  echo: {report.echo_rate:.2f}"
+        f"  avg: {report.mean_seconds:.0f}s"
         f"  ({len(report.results)} cases)  model={settings.llm_model} mode={retriever.label}"
     )
     return 0
