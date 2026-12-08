@@ -6,6 +6,8 @@ RAG and agentic assistant for HPC users. SlurmSage answers questions about SLURM
 job submission, and cluster usage, grounded in public documentation and citing its sources.
 
 New to HPC or SLURM? Start with the [SLURM primer](docs/slurm-primer.md).
+New to SlurmSage? Follow the [step-by-step tutorial (PDF)](docs/tutorial.pdf), with screenshots,
+for setting it up (with or without Docker) and using the web page and the terminal.
 
 > Status: the RAG assistant works end to end (CLI, HTTP API and web UI). An offline agent explains pasted job output and checks job scripts from the CLI and the API; see [Agent](#agent).
 
@@ -94,7 +96,7 @@ and set two environment variables:
 ```bash
 export OPENAI_BASE_URL=https://openrouter.ai/api/v1      # OpenRouter; omit for OpenAI
 export OPENAI_API_KEY=<your-key>                         # https://openrouter.ai/keys
-uv run slurmsage --llm-provider openai --llm-model "meta-llama/llama-3.1-8b-instruct:free" \
+uv run slurmsage --llm-provider openai --llm-model "nvidia/nemotron-3.5-lightning:free" \
   ask "How do I cancel a job?"
 ```
 

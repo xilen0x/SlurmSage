@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How SlurmSage answers a question</title>
+<style>
+  body { margin: 0; font: 16px/1.35 "DejaVu Sans", Arial, sans-serif; color: #1c2430; background: #fff; }
+  .wrap { width: 1000px; padding: 28px 30px 34px; box-sizing: border-box; }
+  h1 { font-size: 22px; margin: 0 0 22px; }
+  .row { display: flex; align-items: stretch; gap: 0; }
+  .step { flex: 1; border: 2px solid #c9d3df; border-radius: 12px; padding: 14px 14px 16px; background: #f6f8fb; }
+  .step .n { display: inline-block; width: 28px; height: 28px; border-radius: 50%; background: #1c2430; color: #fff;
+             text-align: center; line-height: 28px; font-weight: 700; margin-bottom: 8px; }
+  .step h2 { font-size: 17px; margin: 0 0 6px; }
+  .step p { margin: 0; font-size: 14px; color: #3b4757; }
+  .step.docs { background: #eef6ee; border-color: #b9d8b9; }
+  .step.model { background: #f3eefb; border-color: #cfc0ea; }
+  .arrow { width: 34px; display: flex; align-items: center; justify-content: center; font-size: 26px; color: #8a97a8; }
+  .note { margin-top: 22px; padding: 12px 16px; border-left: 4px solid #2f6fd0; background: #f0f5fd; font-size: 15px; }
+  code { background: #e8edf3; padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>How SlurmSage answers a question</h1>
+  <div class="row">
+    <div class="step"><span class="n">1</span><h2>You ask</h2>
+      <p>"How do I cancel a job?"</p></div>
+    <div class="arrow">&#10140;</div>
+    <div class="step docs"><span class="n">2</span><h2>It searches</h2>
+      <p>Finds the 5 most relevant passages in the official SLURM documentation.</p></div>
+    <div class="arrow">&#10140;</div>
+    <div class="step model"><span class="n">3</span><h2>The AI writes</h2>
+      <p>A language model writes the answer using <b>only</b> those passages.</p></div>
+    <div class="arrow">&#10140;</div>
+    <div class="step"><span class="n">4</span><h2>You check</h2>
+      <p>Each <code>[1]</code> links to the exact page it came from.</p></div>
+  </div>
+  <div class="note"><b>Why this matters:</b> a normal chatbot answers from memory and can invent options.
+    SlurmSage looks the answer up first (that is what <b>RAG</b>, retrieval-augmented generation, means) and
+    says so when the documentation does not contain it.</div>
+</div>
+</body>
+</html>
