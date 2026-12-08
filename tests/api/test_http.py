@@ -420,3 +420,11 @@ def test_agent_reports_ollama_down_as_503(tmp_path) -> None:
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Cannot reach Ollama."}
+
+
+def test_hidden_elements_stay_hidden_whatever_their_display(tmp_path) -> None:  # S6
+    # `form { display: flex }` used to override [hidden], so the Ask form
+    # stayed visible in agent mode. A global rule keeps `hidden` authoritative.
+    client, _ = _serve(tmp_path)
+
+    assert "[hidden] { display: none !important; }" in client.get("/").text
